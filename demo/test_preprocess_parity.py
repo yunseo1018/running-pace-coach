@@ -217,7 +217,7 @@ def test_csv_has_no_coordinates_and_has_loc_flags():
         with contextlib.redirect_stdout(io.StringIO()):
             ia.main(["--zip", build_path, "--out", out])
         text = Path(out).read_text(encoding="utf-8")
-        assert "has_loc" in text.splitlines()[0]
+        assert text.startswith("# raw_zip_sha256=") and "has_loc" in text.splitlines()[1]      # 첫 줄은 버전 표식 주석, 둘째 줄이 헤더
         assert "37.0" not in text and "127.0" not in text            # 좌표 값이 없다
         rows = ti._read(out)
         assert {r["has_loc"] for r in rows} == {"1"} and len(rows) == 11      # 남은 기록은 모두 경로가 있어 위치까지 보고 판정(경로 없음 기록은 겹친 경로 기록에 합쳐짐)

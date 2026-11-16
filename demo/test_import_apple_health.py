@@ -80,7 +80,7 @@ def _run(tmp, zip_path):
 
 def _read(out):
     with open(out, encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f))
+        return list(csv.DictReader(l for l in f if not l.startswith("#")))      # 첫 줄 버전 표식 주석은 데이터가 아님
 
 
 def test_t5_matches_research_function_and_known_value():
@@ -194,7 +194,7 @@ def test_generated_csv_works_with_demo_and_avg_hr_is_optional():
         assert res["eligible"] is False or "다음 7일" in text           # 입력이 충분하지 않아도 멈추지 않는다
         # avg_hr 열을 지우거나 비워도 예측은 같다
         with open(out, encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
+            rows = list(csv.DictReader(l for l in f if not l.startswith("#")))
         p_no = Path(tmp) / "no_hr.csv"
         with open(p_no, "w", encoding="utf-8", newline="") as f:
             w = csv.DictWriter(f, fieldnames=[c for c in rows[0] if c != "avg_hr"])

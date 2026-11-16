@@ -67,6 +67,8 @@ def load_params(path=PARAMS_PATH):
     p = json.loads(Path(path).read_text(encoding="utf-8"))
     for k in ("a", "b", "resid_q10", "resid_q90", "test_coverage_cold"):
         float(p[k])
+    for k in ("n_test_cold", "n_test_users_cold"):
+        int(p[k])
     return p
 
 
@@ -88,6 +90,23 @@ def _line_list(lines):
     return "·".join("%d" % n for n in shown) + "번째 줄" + more
 
 
+def read_csv_meta(path):
+    """CSV 맨 앞 '# key=value ...' 주석 줄(import의 버전 표식)을 dict로. 없거나 읽을 수 없으면 {}."""
+    meta = {}
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for line in f:
+                if not line.lstrip().startswith("#"):
+                    break
+                for tok in line.lstrip()[1:].split():
+                    if "=" in tok:
+                        k, v = tok.split("=", 1)
+                        meta[k] = v
+    except OSError:
+        return {}
+    return meta
+
+
 def load_sessions(path, now=None):
     """CSV를 읽어 (세션 목록, 안내 목록)을 돌려준다. 입력 문제는 InputProblem. 미래 날짜 기록과 같은 시각의 중복 기록은 제외하고 안내한다."""
     now = time.time() if now is None else now
@@ -100,9 +119,13 @@ def load_sessions(path, now=None):
         if p.stat().st_size == 0:
             raise InputProblem("입력 파일이 비어 있습니다(0바이트).", "헤더 줄과 달리기 기록이 담긴 CSV를 지정하세요(열: %s)." % ", ".join(REQUIRED_COLS))
         with open(p, encoding="utf-8-sig", newline="") as f:
-            rd = csv.DictReader(f)
-            fields = rd.fieldnames or []
-            rows = list(rd)
+            all_lines = f.readlines()
+        n_meta = 0
+        while n_meta < len(all_lines) and all_lines[n_meta].lstrip().startswith("#"):
+            n_meta += 1                                  # 버전 표식 주석(import가 씀)은 데이터가 아니다
+        rd = csv.DictReader(all_lines[n_meta:])
+        fields = rd.fieldnames or []
+        rows = list(rd)
     except UnicodeDecodeError:
         raise InputProblem("파일을 UTF-8로 읽을 수 없습니다.", "엑셀 등에서 'CSV UTF-8(쉼표로 분리)'로 다시 저장하세요.")
     except (OSError, csv.Error) as e:
@@ -110,7 +133,7 @@ def load_sessions(path, now=None):
     missing = [c for c in REQUIRED_COLS if c not in fields]
     if missing:
         raise InputProblem("필요한 열이 없습니다: " + ", ".join(missing), "첫 줄(헤더)에 열 이름 %s가 모두 있어야 합니다(쉼표로 구분, 엑셀의 세미콜론 저장 주의)." % ", ".join(REQUIRED_COLS))
-    data = [(i, r) for i, r in enumerate(rows, start=2) if any((v or "").strip() for v in r.values() if v is not None)]
+    data = [(i, r) for i, r in enumerate(rows, start=2 + n_meta) if any((v or "").strip() for v in r.values() if v is not None)]
     if not data:
         raise InputProblem("데이터 행이 없습니다(헤더만 있거나 모두 빈 줄).", "달리기 한 번당 한 줄씩 기록을 추가하세요(열: %s)." % ", ".join(REQUIRED_COLS))
 
@@ -282,7 +305,7 @@ def assess(sessions, asof, params):
     y_hat = predict_change(ref, m, params)
     res.update(n_past=len(past), x=ref - m, days_ref=(asof - ref_s["end"]) / DAY, ref_stop=ref_s.get("stop"),
                ref=ref, m=m, y_hat=y_hat, pred=ref + y_hat, a_term=params["a"], b_coef=params["b"], b_term=params["b"] * (ref - m),
-               tot_int=int(round(y_hat)), cov=params["test_coverage_cold"],
+               tot_int=int(round(y_hat)), cov=params["test_coverage_cold"], cov_n=int(params["n_test_cold"]), cov_users=int(params["n_test_users_cold"]),
                lo=ref + y_hat + params["resid_q10"], hi=ref + y_hat + params["resid_q90"])
     return res
 
@@ -313,6 +336,14 @@ def signed1(sec):
 
 def cov_text(res):
     return "%.1f%%" % (100.0 * res["cov"])
+
+
+COLD_NOTE = "이 시연은 학습에 없던 사용자에게 cold-start 규칙을 적용합니다. 개인화 성능은 독립 검증 전입니다."
+
+
+def cov_line(res):
+    """포함률 줄. 평가 자료의 크기·사용자 수와 '이미 열람한 탐색 결과'를 함께 적는다(교수 피드백 11/16 5번)."""
+    return "실측 포함률 %s(cold-start 평가 자료 %d건·%d명, 이미 열람한 탐색 결과)" % (cov_text(res), res["cov_n"], res["cov_users"])
 
 
 TREND_TAIL = "(기록이 평소 주위에서 흔들리는 통계적 현상이며, 원인 효과가 아님)"
@@ -347,7 +378,8 @@ def format_report(res):
     trend = trend_text(res)
     return ("다음 7일 안 5km 예상 기록: %s / 명목 80%% 범위 %s ~ %s\n" % (mmss(res["pred"]), mmss(res["lo"]), mmss(res["hi"]))
             + "다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측입니다(명목 80% 범위)\n"
-            + "실측 포함률 %s(cold-start test, 탐색 결과), 개인에게 80%%를 보장하지 않음\n" % cov_text(res)
+            + cov_line(res) + ", 개인에게 80%를 보장하지 않음\n"
+            + COLD_NOTE + "\n"
             + "평소 기록(과거 중앙값): %s, 직전 기록: %s\n" % (mmss(res["m"]), mmss(res["ref"]))
             + "예상 변화 약 %s초 = 기본 변화량 a(%s초) + 평소 대비 보정 b×(직전 − 평소)(%s초)\n"
             % (signed(res["tot_int"]), signed1(res["a_term"]), signed1(res["b_term"]))
@@ -477,13 +509,13 @@ def check_numbers(text, res):
     if gap != 0 and res["b_term"] * gap * res["b_coef"] < 0:
         raise ValueError("보정 항의 방향이 N과 맞지 않음")
     dec = {_abs_text(signed1(res["a_term"])), _abs_text(signed1(res["b_term"])), cov_text(res).rstrip("%")}
-    ints = {str(abs(gap)), _abs_text(signed(res["tot_int"])), _abs_text(signed(res["a_term"]))} | TEMPLATE_INTS
+    ints = {str(abs(gap)), _abs_text(signed(res["tot_int"])), _abs_text(signed(res["a_term"])), str(res["cov_n"]), str(res["cov_users"])} | TEMPLATE_INTS
     for t in tokens:
         if ":" in t:
             continue
         if ("." in t and t not in dec) or ("." not in t and t not in ints):
             raise ValueError("계산값과 맞지 않는 숫자: " + t)
-    expect = {"포함률": "실측 포함률 %s(cold-start test, 탐색 결과)" % cov_text(res), "예상 변화": "예상 변화 약 %s초" % signed(res["tot_int"]),
+    expect = {"포함률": cov_line(res), "cold-start 표시": COLD_NOTE, "예상 변화": "예상 변화 약 %s초" % signed(res["tot_int"]),
               "a 항": "기본 변화량 a(%s초)" % signed1(res["a_term"]), "보정 항": "b×(직전 − 평소)(%s초)" % signed1(res["b_term"]),
               "a 설명": "중앙값은 약 %s초였음" % signed(res["a_term"])}
     for k, frag in expect.items():
@@ -627,6 +659,8 @@ ONE_PERSON_LINE = "1인 기록은 입력 연결·계산·표시 확인 사례이
 NOTICE_KIND = {("a", "1개(x = 0)"): "과거 5km 1개", ("a", "2~4개"): "과거 5km 2~4개", ("b", "120초 초과"): "평소와 2분 넘게 차이", ("e", "300초 초과"): "정지 5분 초과"}
 NO_STOP_KIND = "정지 정보 없음"
 LOG_STATUS_OK, LOG_STATUS_SHORT = "예측", "입력 부족"
+OBS_DAYS = 7                                    # 관찰 기간(저장된 줄의 obs_end_epoch = asof_epoch + 7일; 나중에 바꿀 수 없음)
+SUPERSEDE_KEYS = ("csv_sha256", "raw_zip_sha256", "code_commit")
 RES_OBS, RES_NONE, RES_WAIT, RES_SHORT = "결과 관측", "결과 미관측", "7일 미경과", "입력 부족"
 
 
@@ -671,8 +705,13 @@ def build_log_entry(csv_path, asof_text, asof_s, res, matched, note_lines, sessi
     h, dirty = commit if commit is not None else git_commit()
     n_later = sum(1 for s in sessions if s["start"] >= asof_s)
     ok = res["eligible"]
-    return {"logged_at": _dt.datetime.fromtimestamp(now, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "asof": str(asof_text), "asof_epoch": asof_s,
+    meta = read_csv_meta(csv_path)
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return {"logged_at": _dt.datetime.fromtimestamp(now, tz=timezone.utc).strftime(fmt), "asof": str(asof_text), "asof_epoch": asof_s,
             "csv_sha256": sha256_file(csv_path), "code_commit": h, "code_dirty": dirty,
+            "raw_zip_sha256": meta.get("raw_zip_sha256"), "export_date": meta.get("export_date"), "importer_commit": meta.get("importer_commit"),
+            "created_at_actual": _dt.datetime.now(timezone.utc).strftime(fmt),
+            "obs_end_epoch": asof_s + OBS_DAYS * DAY, "obs_end": _dt.datetime.fromtimestamp(asof_s + OBS_DAYS * DAY, tz=timezone.utc).strftime(fmt),
             "params_sha256": sha256_file(PARAMS_PATH), "notes_sha256": sha256_file(NOTES_PATH),
             "status": LOG_STATUS_OK if ok else LOG_STATUS_SHORT,
             "pred_sec": int(round(res["pred"])) if ok else None, "range_lo_sec": int(round(res["lo"])) if ok else None, "range_hi_sec": int(round(res["hi"])) if ok else None,
@@ -680,12 +719,22 @@ def build_log_entry(csv_path, asof_text, asof_s, res, matched, note_lines, sessi
             "kind": "후향 점검" if n_later else "전향", "n_later_sessions": n_later}
 
 
+def entry_digest(entry):
+    """줄의 entry_sha256 값: entry_sha256을 뺀 나머지 키를 정렬해 직렬화한 값의 sha256."""
+    import hashlib
+    body = {k: v for k, v in entry.items() if k != "entry_sha256" and not k.startswith("_")}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def append_log(log_path, entry):
-    """로그에 한 줄 추가. 같은 (asof, csv_sha256, code_commit) 줄이 있으면 추가하지 않는다. 반환 (추가 여부, 줄 번호)."""
+    """로그에 한 줄을 추가만 한다(기존 줄은 고치지 않음). 같은 (asof, csv_sha256, code_commit) 줄이 있으면 추가하지 않는다.
+    같은 asof의 이전 줄이 있고 입력 CSV·원본 ZIP·코드 커밋 중 하나가 달라졌으면 새 줄로 남기고 이전 줄을 가리킨다(supersedes). 반환 (추가 여부, 줄 번호)."""
+    import hashlib
     p = Path(log_path)
     if inside_repo(p):
         raise InputProblem("--log 파일이 저장소 폴더 안입니다(개인 기록이 커밋될 수 있음).", "저장소 밖 폴더의 경로를 지정하세요. 예: <저장소 밖 폴더>/my_runs/predictions.mine.jsonl")
     lines = []
+    prev = None
     if p.exists():
         lines = [l for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
         for i, l in enumerate(lines, start=1):
@@ -695,9 +744,19 @@ def append_log(log_path, entry):
                 raise InputProblem("--log 파일 %d번째 줄을 읽을 수 없습니다." % i, "JSON Lines 형식(한 줄에 JSON 하나)인 파일을 지정하거나 새 파일 이름을 쓰세요.")
             if (e.get("asof_epoch"), e.get("csv_sha256"), e.get("code_commit")) == (entry["asof_epoch"], entry["csv_sha256"], entry["code_commit"]):
                 return False, i
+            if e.get("asof_epoch") == entry["asof_epoch"]:
+                prev = (i, e, l)
+    if prev is not None:
+        i, e, l = prev
+        entry["supersedes"] = i
+        entry["supersedes_entry_sha256"] = e.get("entry_sha256") or hashlib.sha256(l.encode("utf-8")).hexdigest()
+        entry["supersede_reason"] = [k for k in SUPERSEDE_KEYS if e.get(k) != entry.get(k)]
+    else:
+        entry["supersedes"], entry["supersedes_entry_sha256"], entry["supersede_reason"] = None, None, None
+    entry["entry_sha256"] = entry_digest(entry)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "a", encoding="utf-8", newline="\n") as f:
+        with open(p, "a", encoding="utf-8", newline="\n") as f:          # 추가 모드: 기존 줄은 건드리지 않는다
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as e:
         raise InputProblem("--log 파일에 쓸 수 없습니다(%s)." % type(e).__name__, "경로와 쓰기 권한을 확인하세요.")
@@ -720,8 +779,15 @@ def load_log(path):
             if e["status"] == LOG_STATUS_OK:
                 int(e["range_lo_sec"]), int(e["range_hi_sec"])
             e["kind"]
+            if e.get("supersedes") is not None and not (1 <= int(e["supersedes"]) < i):
+                raise ValueError("supersedes")
         except (ValueError, KeyError, TypeError):
             raise InputProblem("%d번째 줄을 읽을 수 없습니다." % i, "--log로 저장한 줄이 아니거나 손상되었습니다. 해당 줄을 지우거나 새 파일을 쓰세요.")
+        if "entry_sha256" in e and entry_digest(e) != e["entry_sha256"]:
+            raise InputProblem("%d번째 줄이 저장 뒤 바뀐 것 같습니다(줄 해시 불일치)." % i, "저장된 예측의 기준 시점·관찰 기간은 바꿀 수 없습니다. 원래 줄로 되돌리거나, 바꿔야 한다면 새 입력으로 --log를 다시 실행해 새 줄을 추가하세요.")
+        if "obs_end_epoch" in e and abs(float(e["obs_end_epoch"]) - (float(e["asof_epoch"]) + OBS_DAYS * DAY)) > 1e-6:
+            raise InputProblem("%d번째 줄의 관찰 종료 시각이 기준 시점 + 7일과 다릅니다." % i, "저장된 줄의 관찰 기간(7일)은 바꿀 수 없습니다. 원래 값으로 되돌리거나 새 줄을 추가하세요.")
+        e["_line"] = i
         out.append(e)
     if not out:
         raise InputProblem("저장 파일에 예측이 없습니다.", "--log로 예측을 먼저 저장하세요.")
@@ -768,15 +834,24 @@ def _count(rows):
     return c, pos, indep
 
 
-def format_resolve(entries, rows, data_sha, detail=False):
+def _pct(num, den):
+    return "%.1f%%" % (100.0 * num / den)
+
+
+def format_resolve(entries, rows, data_sha, detail=False, n_superseded=0):
+    """요약 문구. [기능 검증](입력 연결·상태 분류가 동작하는지)과 [예측 성능(실제 관측 사례)]를 다른 절로 나눈다(docs/raw_versioning_spec.md 2절)."""
     c, pos, indep = _count(rows)
     out = ["예측 저장 결과 연결 요약(저장된 예측 %d개, 데이터 sha256 %s…)" % (len(rows), data_sha[:12]),
            "각 예측은 [asof, asof+7일)에 시작한 첫 적격 5km(5.0~5.5km, t5_sec 있음, 극단 포함) 하나와만 연결했고 예측은 다시 계산하지 않았습니다.",
+           "",
+           "[기능 검증] 입력 연결과 상태 분류가 동작하는지 보여 주는 절입니다(예측 성능이 아님).",
            "전체 예측 수: %d" % len(rows),
            "입력 부족: %d" % c[RES_SHORT],
            "결과 관측: %d (명목 범위 안 %d / 범위보다 빠름 %d / 범위보다 느림 %d), 독립 결과 수: %d" % (c[RES_OBS], pos["in"], pos["fast"], pos["slow"], indep),
            "결과 미관측: %d (7일이 지났으나 적격 5km 기록 없음; 실패나 적중으로 세지 않음)" % c[RES_NONE],
            "7일 미경과: %d" % c[RES_WAIT]]
+    if n_superseded:
+        out.append("다시 계산으로 대체된 이전 줄: %d개(파일에 보존, 위 집계에서 제외; 최신 줄이 기준이라는 표시일 뿐 더 정확하다는 뜻이 아님)" % n_superseded)
     n_shared = sum(1 for r in rows if r["shared"])
     if n_shared:
         out.append("같은 미래 세션을 정답으로 공유한 예측: %d개(독립 결과 수는 서로 다른 정답 세션의 수)" % n_shared)
@@ -789,6 +864,26 @@ def format_resolve(entries, rows, data_sha, detail=False):
             cc, pp, ii = _count(sub)
             out.append("%s %d개: 입력 부족 %d, 결과 관측 %d(독립 결과 수 %d), 결과 미관측 %d, 7일 미경과 %d" % (kind, len(sub), cc[RES_SHORT], cc[RES_OBS], ii, cc[RES_NONE], cc[RES_WAIT]))
     out.append("후향 점검 = 입력 CSV에 asof 이후 기록이 이미 있는 상태에서 저장한 예측(결과를 모르는 전향 예측과 구분).")
+    n_pred = len(rows) - c[RES_SHORT]
+    n_obs, n_none = c[RES_OBS], c[RES_NONE]
+    out += ["",
+            "[예측 성능(실제 관측 사례)] 결과가 관측된 사례에 대한 값입니다. 다음 7일 안에 적격 5km가 관측된 경우에 한하며, 관측되지 않은 주는 들어 있지 않습니다.",
+            "전체 예측 수(입력 부족 제외): %d" % n_pred,
+            "관측 수: %d (독립 결과 수 %d)" % (n_obs, indep)]
+    if n_pred:
+        line = "관측 비율: %d/%d = %s" % (n_obs, n_pred, _pct(n_obs, n_pred))
+        if n_obs + n_none:
+            line += " / 7일이 지난 예측 기준 %d/%d = %s" % (n_obs, n_obs + n_none, _pct(n_obs, n_obs + n_none))
+        out.append(line)
+    else:
+        out.append("관측 비율: 예측이 없어 계산하지 않음")
+    if n_obs:
+        out.append("관측 사례 기준 포함률: %d/%d = %s (명목 80%% 범위 안; 범위보다 빠름 %d, 느림 %d)" % (pos["in"], n_obs, _pct(pos["in"], n_obs), pos["fast"], pos["slow"]))
+        if indep < n_obs:
+            out.append("같은 정답을 공유한 예측을 각각 세었으므로 위 포함률에는 중복이 들어 있습니다(독립 결과 수 %d)." % indep)
+    else:
+        out.append("관측 사례 기준 포함률: 관측 사례가 없어 계산하지 않음")
+    out.append("범위 안 비율은 개별 예측의 맞고 틀림을 뜻하지 않으며 개인에게 80%를 보장한다는 뜻도 아닙니다.")
     out.append(ONE_PERSON_LINE)
     if detail:
         out.append("")
@@ -799,13 +894,20 @@ def format_resolve(entries, rows, data_sha, detail=False):
     return "\n".join(out)
 
 
+def current_entries(entries):
+    """다시 계산으로 대체되지 않은 줄(집계 대상)과 대체된 줄 수. 대체된 줄은 파일에 그대로 있다."""
+    old = {int(e["supersedes"]) for e in entries if e.get("supersedes") is not None}
+    return [e for e in entries if e["_line"] not in old], len(old)
+
+
 def resolve(log_path, data_path, now=None, detail=False):
-    """저장된 예측과 데이터 CSV를 연결해 요약한다. 반환 (rows, 문구)."""
+    """저장된 예측과 데이터 CSV를 연결해 요약한다. 반환 (rows, 문구). 기준 시점·관찰 기간은 저장된 줄의 값만 쓰고 바꿀 수 없다."""
     now = time.time() if now is None else now
     entries = load_log(log_path)
+    heads, n_old = current_entries(entries)
     sessions, _notices = load_sessions(data_path, now)
-    rows = classify_entries(entries, sessions, now)
-    return rows, format_resolve(entries, rows, sha256_file(data_path), detail)
+    rows = classify_entries(heads, sessions, now)
+    return rows, format_resolve(heads, rows, sha256_file(data_path), detail, n_old)
 
 
 def run_full(csv_path, asof, params=None, goal=None, now=None, feedback=False, log=None, commit=None):
@@ -882,7 +984,7 @@ def summary_lines(res, detail=False):
     if ok:
         L = _block("[결과]", ["다음 7일 안 5km 예상 기록: %s / 명목 80%% 범위 %s ~ %s" % (mmss(res["pred"]), mmss(res["lo"]), mmss(res["hi"])),
                              "다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측입니다(명목 80% 범위)",
-                             "실측 포함률 %s(cold-start test, 탐색 결과), 개인에게 80%%를 보장하지 않음" % cov_text(res)])
+                             cov_line(res) + ", 개인에게 80%를 보장하지 않음", COLD_NOTE])
     else:
         L = _block("[결과]", ["예측할 수 없습니다(자격 미달)."])
     status = []

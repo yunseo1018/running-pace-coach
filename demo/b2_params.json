@@ -13,5 +13,6 @@
   "test_coverage_cold": 0.7528409090909091,
   "n_test_cold": 352,
   "test_coverage_pers": 0.7782805429864253,
-  "n_test_pers": 442
+  "n_test_pers": 442,
+  "n_test_users_cold": 71
 }

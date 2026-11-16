@@ -17,7 +17,11 @@
 import argparse
 import csv
 import io
+import hashlib
 import os
+import re
+import shutil
+import subprocess
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
@@ -316,10 +320,69 @@ def dedup_records(recs, st, how="common"):
     return [r for r in recs if r["id"] in keep_ids], st
 
 
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_export_date(zip_path):
+    """XML 앞부분(1MB)의 <ExportDate value="..."/>를 읽어 ISO 형태 문자열로. 없으면 None(추측하지 않음)."""
+    with zipfile.ZipFile(zip_path) as zf:
+        main, _gpx = find_members(zf)
+        with zf.open(main) as f:
+            head = f.read(1 << 20).decode("utf-8", "ignore")
+    m = re.search(r'<ExportDate\s+value="([^"]+)"', head)
+    if not m:
+        return None
+    parts = m.group(1).split()
+    return "%sT%s%s" % tuple(parts) if len(parts) == 3 else "_".join(parts)
+
+
+def archive_raw(zip_path, raw_dir, export_date, today=None):
+    """원본 ZIP을 <YYYYMMDD>_<sha256 앞 8자리>.zip으로 보관한다. 절대 덮어쓰지 않는다. 반환 (보관 경로, sha256, 상태, 날짜 출처).
+    상태: 'copied'(새로 복사) | 'already'(같은 이름·같은 내용이 이미 있어 복사하지 않음). 같은 이름에 내용이 다르면 RuntimeError."""
+    sha = sha256_file(zip_path)
+    if export_date:
+        ymd, src = export_date[:10].replace("-", ""), "ExportDate"
+    else:
+        ymd, src = (today or datetime.now(timezone.utc)).strftime("%Y%m%d"), "복사한 날(UTC; ExportDate 없음)"
+    dest = Path(raw_dir) / ("%s_%s.zip" % (ymd, sha[:8]))
+    if dest.exists():
+        if sha256_file(dest) != sha:
+            raise RuntimeError("보관 폴더에 같은 이름의 다른 파일이 있어 중단합니다(덮어쓰지 않음): %s" % dest.name)
+        return dest, sha, "already", src
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(zip_path, dest)
+    if sha256_file(dest) != sha:
+        dest.unlink()
+        raise RuntimeError("복사본의 sha256이 원본과 달라 보관하지 않았습니다.")
+    return dest, sha, "copied", src
+
+
+def importer_version():
+    """(import 실행 시점 코드 커밋, demo/ 미커밋 변경 유무). git이 없거나 실패하면 ('unknown', None)."""
+    try:
+        h = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--", "demo"], cwd=REPO, capture_output=True, text=True, timeout=20, check=True).stdout.strip())
+        return h, dirty
+    except Exception:
+        return "unknown", None
+
+
+def meta_line(raw_sha, raw_file, export_date, commit, dirty):
+    """CSV 첫 줄 주석(버전 표식). coach_demo.read_csv_meta가 읽는다."""
+    return "# raw_zip_sha256=%s raw_zip_file=%s export_date=%s importer_commit=%s importer_dirty=%s" % (
+        raw_sha, raw_file, export_date or "미확인", commit, "unknown" if dirty is None else str(dirty).lower())
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="애플 건강 내보내기 ZIP에서 시연용 CSV 만들기")
     ap.add_argument("--zip", required=True, help="애플 건강 내보내기 ZIP 경로")
     ap.add_argument("--out", required=True, help="출력 CSV 경로(저장소 밖)")
+    ap.add_argument("--raw-dir", default=None, help="원본 ZIP 보관 폴더(저장소 밖; 기본 = --out 폴더 안 raw/). 같은 이름은 덮어쓰지 않는다")
     a = ap.parse_args(argv)
     if inside_repo(a.out):
         print("경고: --out이 저장소 폴더 안입니다. 개인 건강 데이터가 커밋될 수 있어 중단합니다. 저장소 밖 경로(예: <저장소 밖 폴더>/my_runs/runs.mine.csv)를 지정하세요.")
@@ -327,13 +390,27 @@ def main(argv=None):
     if not Path(a.zip).is_file():
         print("오류: ZIP 파일을 찾을 수 없습니다: %s" % a.zip)
         return 2
+    raw_dir = Path(a.raw_dir) if a.raw_dir else Path(a.out).resolve().parent / "raw"
+    if inside_repo(raw_dir):
+        print("경고: 원본 보관 폴더가 저장소 폴더 안입니다. 개인 건강 데이터가 커밋될 수 있어 중단합니다. 저장소 밖 폴더를 지정하세요.")
+        return 2
+    try:
+        export_date = read_export_date(a.zip)
+        raw_path, raw_sha, raw_state, date_src = archive_raw(a.zip, raw_dir, export_date)
+    except (RuntimeError, zipfile.BadZipFile, OSError) as e:
+        print("오류: 원본 ZIP을 보관하지 못했습니다(%s). 해결: 보관 폴더의 권한·같은 이름 파일을 확인하세요." % (e if isinstance(e, RuntimeError) else type(e).__name__))
+        return 2
+    commit, dirty = importer_version()
     rows, st = build_rows(a.zip)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w", encoding="utf-8", newline="") as f:
+        f.write(meta_line(raw_sha, raw_path.name, export_date, commit, dirty) + "\n")
         w = csv.writer(f)
         w.writerow(COLUMNS)
         w.writerows(rows)
     print("저장: %s (%d행)" % (a.out, len(rows)))
+    print("원본 ZIP 보관: %s(%s; sha256 %s…; 내보내기 날짜 %s, 파일 이름의 날짜 출처 %s)" % (raw_path.name, "새로 복사" if raw_state == "copied" else "이미 보관됨, 복사하지 않음", raw_sha[:12], export_date or "미확인", date_src))
+    print("CSV 첫 줄에 버전 표식(원본 sha256·내보내기 날짜·import 코드 커밋)을 적었습니다.")
     for k, v in st.items():
         print("  %s: %d" % (k, v))
     print("참고: 시각은 현지 벽시계 그대로(시간대 표기 없음)이므로 --asof도 같은 벽시계로 지정하세요. 좌표는 저장·출력하지 않았습니다.")

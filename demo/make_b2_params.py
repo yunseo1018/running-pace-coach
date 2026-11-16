@@ -82,7 +82,7 @@ def main():
               "resid_q10": q10o, "resid_q90": q90o, "interval_label": "명목 80% 범위(train 사용자 단위 GroupKFold(5, seed 42) 폴드 밖 잔차의 10%·90% 분위수)",
               "resid_q10_insample": q10, "resid_q90_insample": q90,
               "n_train": int(len(tr)), "band_sec": BAND,
-              "test_coverage_cold": main_rows[0][3], "n_test_cold": int(main_rows[0][1]), "test_coverage_pers": main_rows[1][3], "n_test_pers": int(main_rows[1][1])}
+              "test_coverage_cold": main_rows[0][3], "n_test_cold": int(main_rows[0][1]), "n_test_users_cold": int(main_rows[0][2]), "test_coverage_pers": main_rows[1][3], "n_test_pers": int(main_rows[1][1])}
     PARAMS.write_text(json.dumps(params, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     lines = ["# 데모 명목 80% 범위 점검 (cold-start test · personalized, 탐색 결과)", "",

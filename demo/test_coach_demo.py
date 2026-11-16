@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coach_demo as cd  # noqa: E402
 
-P = {"a": -15.0, "b": -0.8, "resid_q10": -200.0, "resid_q90": 280.0, "test_coverage_cold": 0.739}
+P = {"a": -15.0, "b": -0.8, "resid_q10": -200.0, "resid_q90": 280.0, "test_coverage_cold": 0.739, "n_test_cold": 352, "n_test_users_cold": 71}
 ASOF = 100 * cd.DAY
 
 
@@ -94,7 +94,7 @@ def test_two_term_split_and_coverage_text():
     assert r["a_term"] == -15.0 and abs(r["b_term"] - (-40.0)) < 1e-9 and r["tot_int"] == -55      # -15 + (-0.8 x 50)
     text = cd.format_report(r)
     assert "기본 변화량 a(−15.0초)" in text and "b×(직전 − 평소)(−40.0초)" in text and "예상 변화 약 −55초" in text
-    assert "실측 포함률 73.9%(cold-start test, 탐색 결과), 개인에게 80%를 보장하지 않음" in text and "명목 80% 범위 " in text
+    assert "실측 포함률 73.9%(cold-start 평가 자료 352건·71명, 이미 열람한 탐색 결과), 개인에게 80%를 보장하지 않음" in text and "명목 80% 범위 " in text
     assert "다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측입니다(명목 80% 범위)" in text
     first = text.split("\n")
     assert first[1].startswith("다음 7일 안 적격 5km") and first[2].startswith("실측 포함률") and "personalized" not in text      # 첫 줄 바로 아래에 관측 조건·실측 포함률
@@ -802,7 +802,8 @@ import hashlib as _hashlib
 import json as _json
 
 LOG_KEYS = {"logged_at", "asof", "asof_epoch", "csv_sha256", "code_commit", "code_dirty", "params_sha256", "notes_sha256", "status", "pred_sec",
-            "range_lo_sec", "range_hi_sec", "notices", "kind", "n_later_sessions"}
+            "range_lo_sec", "range_hi_sec", "notices", "kind", "n_later_sessions",
+            "raw_zip_sha256", "export_date", "importer_commit", "created_at_actual", "obs_end_epoch", "obs_end", "supersedes", "supersedes_entry_sha256", "supersede_reason", "entry_sha256"}
 
 
 def _sha(path):
@@ -844,7 +845,7 @@ def test_screen_first_lines_show_observation_condition_and_cold_start_coverage_o
         res, text = cd.run_full(_csv(tmp, _rows_ok(), "s.csv"), str(ASOF), P, now=NOW)
         lines = text.split("\n")
         assert lines[0].startswith("다음 7일 안 5km 예상 기록: ") and lines[1] == "다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측입니다(명목 80% 범위)"
-        assert lines[2] == "실측 포함률 73.9%(cold-start test, 탐색 결과), 개인에게 80%를 보장하지 않음" and "personalized" not in text and "77.8" not in text
+        assert lines[2] == "실측 포함률 73.9%(cold-start 평가 자료 352건·71명, 이미 열람한 탐색 결과), 개인에게 80%를 보장하지 않음" and "personalized" not in text and "77.8" not in text
         assert (res["pred"], res["lo"], res["hi"]) == (1485.0, 1285.0, 1765.0)                          # 예측·범위는 그대로
 
 
@@ -1046,7 +1047,7 @@ def test_summary_keeps_required_phrases_status_and_line_budget():
         status = [l for l in base if l.startswith("[상태]")][0]
         assert "원인 분석·훈련 처방이 아닙니다" in text and "[상태]" in text
         if res["eligible"]:
-            for frag in ("다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측", "명목 80% 범위", "실측 포함률 75.3%(cold-start test, 탐색 결과)", "개인에게 80%를 보장하지 않음"):
+            for frag in ("다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측", "명목 80% 범위", "실측 포함률 75.3%(cold-start 평가 자료 352건·71명, 이미 열람한 탐색 결과)", "개인에게 80%를 보장하지 않음"):
                 assert frag in text, (out_name, frag)
             assert (cd.STATUS_WARN in status) == bool(res["_parts"]["matched"])
             assert cd.STATUS_SHORT not in status
@@ -1147,7 +1148,7 @@ def test_screen_spec_example_blocks_match_live_example_1():
     blocks = [b.split(nl + "```")[0] for b in doc.split("```text" + nl)[1:]]
     assert blocks[0] == (ex / "ex1_steady.full.txt").read_text(encoding="utf-8").rstrip(nl)
     assert blocks[1] == _cli_text(_example_argv("ex1_steady.csv", None, False)).rstrip(nl)
-    for frag in ("다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측", "실측 포함률 75.3%(cold-start test, 탐색 결과)", "개인에게 80%를 보장하지 않음", "원인 분석·훈련 처방이 아닙니다", "[상태]"):
+    for frag in ("다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측", "실측 포함률 75.3%(cold-start 평가 자료 352건·71명, 이미 열람한 탐색 결과)", "개인에게 80%를 보장하지 않음", "원인 분석·훈련 처방이 아닙니다", "[상태]"):
         assert frag in doc                       # 사양의 필수 문구 목록이 코드와 같은 문구를 쓴다
 
 

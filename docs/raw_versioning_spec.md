@@ -58,4 +58,4 @@
 - 예시 출력(`demo/examples/*.out.txt`·`*.full.txt`), `demo_cases`, README를 다시 만들고 `46 --check`와 `make_demo_cases --check`가 통과해야 한다.
 
 ## 4. CLAUDE.md
-`최근 기간 기준치는 개선 근거가 없어 기존 B2 유지, 추가 모델 탐색 보류`를 현재 상태 절에 적는다(근거: `docs/recent_m_5km_results.md` 계열 사후 분석 `scripts/60_recent_m_5km.py`; 새 모델·기준치는 이번 작업에서 탐색하지 않음).
+`최근 기간 기준치는 개선 근거가 없어 기존 B2 유지, 추가 모델 탐색 보류`를 현재 상태 절에 적는다(근거: 사후 분석 `docs/recent_m_5km.md`(사양 `docs/posthoc_spec_recent_m.md`, `scripts/60_recent_m_5km.py`); 새 모델·기준치는 이번 작업에서 탐색하지 않음).
