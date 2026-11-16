@@ -65,3 +65,4 @@
 - 사양 고정 커밋 이후 실행·열람(B2 실패 지점 층별 점검): `docs/posthoc_spec_b2_failure_5km.md`(커밋 f5ba594) 고정 뒤 `scripts/56_b2_failure_5km.py`를 실행하고 `docs/b2_failure_5km.md`(train 폴드 밖 층별 결과, test cold-start 탐색 결과)를 열람했다. 사후 분석이며 층 정의는 결과로 바꾸지 않았고 시연 규칙(B2 식·파라미터·범위·문구)도 바꾸지 않는다.
 - 분할 불일치 확인(11/9, 읽기 전용, `scripts/58_interval_by_condition_5km.py` 4절): personalized 평가 442건 중 364건이 시연 a·b와 범위를 만든 train 1,720건에 포함됨을 확인했다. personalized 포함률(77.8%)은 독립 평가가 아니므로 주 결과로 쓰지 않는다. 새로 계산하지 않았다.
 - 사양 고정 후 실행(최근 기간 기준치 B2r): `docs/posthoc_spec_recent_m.md`(커밋 5f3be15) 고정 뒤 `scripts/60_recent_m_5km.py`를 실행하고 `docs/recent_m_5km.md`(개발 9개 후보 표, 선택 설정, B2 대비 (a)~(c), test cold-start 탐색 결과)를 열람했다. test는 선택에 쓰지 않았으나 이미 열람한 자료의 탐색 결과이며, 시연과 기존 결론은 바꾸지 않았다.
+- 자료 겹침 영향 범위 점검(11/16, 읽기 전용, `scripts/63_overlap_audit.py`, `docs/overlap_audit.md`): 단계별 행·사용자·세션 겹침 개수와 personalized 시각 검사, 78행의 대표성(정답 변화량·t·과거 5km 개수 분포의 집계)을 열람했다. 결과 숫자·모형·범위·시연 규칙은 바꾸지 않았고 표기 규칙만 CLAUDE.md에 반영했다.
