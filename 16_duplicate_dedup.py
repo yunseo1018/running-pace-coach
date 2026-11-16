@@ -53,6 +53,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "demo"))
+import preprocess_common as pc      # 시연(import_apple_health·coach_demo)과 같은 중복 판정 함수(사양 docs/preprocess_parity_spec.md)
+
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
 RAW_JSON_PATH = Path("endomondoHR.json")
@@ -69,18 +72,13 @@ SPORT_RUN_MARKER = "'sport': 'run'"
 
 # 14_overlap_exclusion_audit.py와 동일한 값. 사전에 정한 값이며 MAE를 보고
 # 조정하지 않는다 (CLAUDE.md 병합 규칙과 같은 원칙을 중복 판정에도 적용).
-NEAR_SIMULTANEOUS_START_SEC = 60
-NEAR_SAME_LOCATION_M = 50
+NEAR_SIMULTANEOUS_START_SEC = pc.NEAR_SIMULTANEOUS_START_SEC      # 60 (공통 모듈에서 옮겨 옴, 값 불변)
+NEAR_SAME_LOCATION_M = pc.NEAR_SAME_LOCATION_M                    # 50
 EARTH_RADIUS_KM = 6371.0088
 RANDOM_SEED = 42
 
 
-def haversine_km(lat1, lon1, lat2, lon2):
-    lat1_r, lon1_r, lat2_r, lon2_r = map(math.radians, (lat1, lon1, lat2, lon2))
-    dlat = lat2_r - lat1_r
-    dlon = lon2_r - lon1_r
-    a = math.sin(dlat / 2) ** 2 + math.cos(lat1_r) * math.cos(lat2_r) * math.sin(dlon / 2) ** 2
-    return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(a))
+haversine_km = pc.haversine_km
 
 
 def extract_point_counts():
@@ -111,47 +109,19 @@ def extract_point_counts():
     return point_counts_df
 
 
-class UnionFind:
-    def __init__(self, items):
-        self.parent = {item: item for item in items}
-
-    def find(self, x):
-        while self.parent[x] != x:
-            x = self.parent[x]
-        return x
-
-    def union(self, x, y):
-        rx, ry = self.find(x), self.find(y)
-        if rx != ry:
-            self.parent[rx] = ry
+UnionFind = pc.UnionFind
 
 
 def find_duplicate_pairs(df):
-    """같은 사용자 안에서 모든 세션 쌍(시간순으로 가까운 것들)을 검사해
-    중복 판정 3조건을 모두 만족하는 쌍을 찾는다. 세션 수가 많은 사용자를
-    고려해 start_time 기준으로 정렬 후 윈도우를 좁혀 탐색(인접 + 가까운
-    범위만 비교)하여 전체 쌍(O(n^2))을 다 보지 않고도 놓치지 않게 한다."""
+    """같은 사용자 안에서 중복 판정 3조건을 모두 만족하는 쌍을 찾는다. 판정 자체는 공통 함수 pc.find_duplicate_pairs(시연과 같은 코드)를 부른다.
+    반환 [(user_id, session_id_a, session_id_b, 시작 시각 차이(초), 시작 좌표 거리(m))]."""
     duplicate_edges = []
     for user_id, g in df.groupby("user_id"):
-        g = g.sort_values("start_time").reset_index(drop=True)
-        n = len(g)
-        for i in range(n):
-            # start_time이 가까운 몇 개만 비교 (60초 이내 조건이라, start_time
-            # 차이가 그보다 훨�씬 커지는 순간 더 볼 필요 없음).
-            for j in range(i + 1, n):
-                dt = g.iloc[j]["start_time"] - g.iloc[i]["start_time"]
-                if dt > NEAR_SIMULTANEOUS_START_SEC:
-                    break
-                a, b = g.iloc[i], g.iloc[j]
-                start_distance_m = haversine_km(a["start_lat"], a["start_lon"], b["start_lat"], b["start_lon"]) * 1000
-                if start_distance_m > NEAR_SAME_LOCATION_M:
-                    continue
-                a_end = a["start_time"] + a["duration_sec"]
-                b_end = b["start_time"] + b["duration_sec"]
-                overlap = max(a["start_time"], b["start_time"]) < min(a_end, b_end)
-                if not overlap:
-                    continue
-                duplicate_edges.append((user_id, a["session_id"], b["session_id"], dt, start_distance_m))
+        items = [{"id": sid, "start": st, "duration": du, "lat": la, "lon": lo, "n_points": npt}
+                 for sid, st, du, la, lo, npt in zip(g["session_id"], g["start_time"], g["duration_sec"], g["start_lat"], g["start_lon"], g["n_points"])]
+        for i, j, dt, dist_m, time_only in pc.find_duplicate_pairs(items):
+            assert not time_only, "연구 자료에는 시작 위치가 없는 세션이 없어야 한다"
+            duplicate_edges.append((user_id, items[i]["id"], items[j]["id"], dt, dist_m))
     return duplicate_edges
 
 
@@ -209,9 +179,10 @@ def main():
         #    남긴다"는 의미에서 더 타당하다. MAE/RMSE에 미치는 영향은
         #    거의 없음(0.0004~0.0074)을 확인했지만, 그건 이 규칙을 고른
         #    이유가 아니라 "성능을 해치지 않는다"는 부수적 확인일 뿐이다.
-        members_sorted = sorted(
+        members_sorted = sorted(      # pc.pick_kept와 같은 키(점 개수 많은 쪽 -> duration 긴 쪽 -> session_id 작은 쪽)
             members, key=lambda sid: (-point_count_lookup.get(sid, 0), -duration_lookup[sid], sid)
         )
+        assert members_sorted[0] == pc.pick_kept([{"id": sid, "n_points": point_count_lookup.get(sid, 0), "duration": duration_lookup[sid]} for sid in members])["id"]
         kept = members_sorted[0]
         for removed in members_sorted[1:]:
             removed_ids.add(removed)

@@ -26,12 +26,14 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import preprocess_common as pc          # 연구(16번)와 같은 중복 판정 함수
 RUNNING = "HKWorkoutActivityTypeRunning"
 DIST_TYPE = "HKQuantityTypeIdentifierDistanceWalkingRunning"
 HR_TYPE = "HKQuantityTypeIdentifierHeartRate"
 KM_LO, KM_HI = 5.0, 5.5
 STOP_KMH = 1.0
-COLUMNS = ["start_time", "end_time", "distance_km", "duration_sec", "avg_hr", "t5_sec", "stop_sec", "source", "distance_src", "distance_km_health"]
+COLUMNS = ["start_time", "end_time", "distance_km", "duration_sec", "avg_hr", "t5_sec", "stop_sec", "source", "distance_src", "distance_km_health", "has_loc"]
 _RESEARCH = None
 
 
@@ -185,16 +187,18 @@ def wall_from_epoch(ep, offset_sec):
     return datetime.fromtimestamp(ep + offset_sec, tz=timezone.utc).replace(tzinfo=None)
 
 
-def build_rows(zip_path):
-    """ZIP -> (CSV 행 목록, 이유별 개수). 좌표·개별 값은 반환하지 않는다. 판정 기준은 docs/import_alignment_spec.md."""
+def build_rows(zip_path, end_basis="gpx", dist_src="gpx", dedup="common"):
+    """ZIP -> (CSV 행 목록, 이유별 개수). 좌표·개별 값은 반환하지 않는다. 판정 기준은 docs/import_alignment_spec.md, 중복 판정은 docs/preprocess_parity_spec.md.
+    end_basis/dist_src/dedup은 수정 전후 비교(scripts/65_parity_diff.py)용 선택지이며 기본값이 현재 규칙이다: end_basis 'gpx'(GPX 점 시각)|'workout'(Workout 종료−시작), dist_src 'gpx'|'health'(건강 앱 거리), dedup 'common'(공통 함수)|'time_only'(시각만)|'none'."""
     mod, parse = load_research()
     st = {"달리기 전체": 0, "CSV에 쓴 달리기": 0, "거리 정보 없어 제외": 0, "경로가 있는 기록": 0, "t5 계산됨": 0,
           "t5 비움: 거리가 5.0~5.5km 아님": 0, "t5 비움: 5km 후보인데 경로 없음": 0, "t5 비움: 경로 파일 없음·읽기 실패": 0, "t5 비움: 경로 거리 5km 미달": 0,
           "거리 출처 gpx(GPX 점 재계산)": 0, "거리 출처 health(건강 앱)": 0,
           "5km 판정이 바뀐 기록: 후보가 됨(건강 앱 거리 기준 아님 → GPX 거리 기준 5.0~5.5km)": 0, "5km 판정이 바뀐 기록: 후보에서 빠짐(건강 앱 거리 기준 5.0~5.5km → GPX 거리 기준 아님)": 0,
           "종료 시각·경과 시간을 GPX 점 시각으로 정한 기록": 0, "종료 시각을 시작+duration 속성으로 정한 기록(경로 없음)": 0, "duration 속성이 없어 종료−시작을 쓴 기록": 0,
-          "기존 방식(종료−시작)과 경과 시간이 60초 넘게 다른 기록": 0}
-    rows = []
+          "기존 방식(종료−시작)과 경과 시간이 60초 넘게 다른 기록": 0,
+          "시간이 겹쳐 하나로 처리한 기록 묶음": 0, "그 묶음에 든 기록": 0, "위치 없이 시각만으로 판정한 쌍": 0, "위치(시작 좌표)까지 보고 판정을 마친 기록": 0}
+    rows, recs = [], []
     with zipfile.ZipFile(zip_path) as zf:
         main, gpx = find_members(zf)
         with zf.open(main) as xml:
@@ -226,18 +230,32 @@ def build_rows(zip_path):
                     st["거리 정보 없어 제외"] += 1
                     continue
                 stop = t5 = None
+                loc = None
+                n_pts = 0
                 if pts:
                     ts, lat, lon = pts
                     cum, _skipped = mod.feas.cum_with_skip(parse, lat, lon, ts)
-                    dist = round(float(cum[-1]), 3)                                     # 연구와 같은 함수(haversine + 스킵 규칙)
-                    src_d = "gpx"
-                    start_wall, end_wall = wall_from_epoch(ts[0], offset), wall_from_epoch(ts[-1], offset)
-                    dur = int(round(ts[-1] - ts[0]))
+                    loc, n_pts = (lat[0], lon[0]), len(ts)                             # 시작 좌표·점 개수는 중복 판정에만 쓰고 저장하지 않는다
                     stop = stop_seconds(parse, ts, lat, lon)
-                    st["종료 시각·경과 시간을 GPX 점 시각으로 정한 기록"] += 1
-                    st["거리 출처 gpx(GPX 점 재계산)"] += 1
+                    if dist_src == "gpx" or health_km is None:
+                        dist_raw = float(cum[-1])                                       # 연구와 같은 함수(haversine + 스킵 규칙), 반올림하지 않은 값으로 후보 판정
+                        src_d = "gpx"
+                        st["거리 출처 gpx(GPX 점 재계산)"] += 1
+                    else:
+                        dist_raw = health_km
+                        src_d = "health"
+                        st["거리 출처 health(건강 앱)"] += 1
+                    if end_basis == "gpx" or e_ep is None:
+                        start_wall, end_wall = wall_from_epoch(ts[0], offset), wall_from_epoch(ts[-1], offset)
+                        dur = int(round(ts[-1] - ts[0]))
+                        st["종료 시각·경과 시간을 GPX 점 시각으로 정한 기록"] += 1
+                    else:
+                        start_wall, dur = s_wall, int(round(e_ep - s_ep))
+                        end_wall = s_wall + timedelta(seconds=dur)
+                    dist = round(dist_raw, 6)
                 else:
-                    dist = round(health_km, 3)
+                    dist_raw = health_km
+                    dist = round(health_km, 6)
                     src_d = "health"
                     dur_attr = w.get("dur_s")
                     if dur_attr is not None:
@@ -250,12 +268,12 @@ def build_rows(zip_path):
                         st["거리 정보 없어 제외"] += 1
                         continue
                     start_wall = s_wall
-                    dur = int(round(dur_f))
+                    dur = int(round(dur_f if end_basis == "gpx" or e_ep is None else e_ep - s_ep))
                     end_wall = s_wall + timedelta(seconds=dur)
                     st["거리 출처 health(건강 앱)"] += 1
                 if e_ep is not None and abs((e_ep - s_ep) - dur) > 60:
                     st["기존 방식(종료−시작)과 경과 시간이 60초 넘게 다른 기록"] += 1
-                cand = KM_LO <= dist <= KM_HI
+                cand = KM_LO <= dist_raw <= KM_HI
                 if src_d == "gpx" and cand != health_cand:
                     st["5km 판정이 바뀐 기록: 후보가 됨(건강 앱 거리 기준 아님 → GPX 거리 기준 5.0~5.5km)" if cand else "5km 판정이 바뀐 기록: 후보에서 빠짐(건강 앱 거리 기준 5.0~5.5km → GPX 거리 기준 아님)"] += 1
                 if pts and cand:
@@ -271,12 +289,31 @@ def build_rows(zip_path):
                 if pts:
                     del pts, ts, lat, lon
                 src = "애플워치" if ("Watch" in w["src"] or "워치" in w["src"]) else "기타"
-                rows.append([start_wall.strftime("%Y-%m-%dT%H:%M:%S"), end_wall.strftime("%Y-%m-%dT%H:%M:%S"), dist, dur,
-                             "" if w["hr"] is None else round(w["hr"], 1), "" if t5 is None else round(t5, 3), "" if stop is None else round(stop, 1), src,
-                             src_d, "" if health_km is None else round(health_km, 3)])
+                row = [start_wall.strftime("%Y-%m-%dT%H:%M:%S"), end_wall.strftime("%Y-%m-%dT%H:%M:%S"), dist, dur,
+                       "" if w["hr"] is None else round(w["hr"], 1), "" if t5 is None else round(t5, 3), "" if stop is None else round(stop, 1), src,
+                       src_d, "" if health_km is None else round(health_km, 3), 1 if loc else 0]
+                recs.append({"id": len(recs), "start": (start_wall - datetime(1970, 1, 1)).total_seconds(), "duration": dur,
+                             "lat": loc[0] if loc else None, "lon": loc[1] if loc else None, "n_points": n_pts, "row": row})
                 st["CSV에 쓴 달리기"] += 1
+    recs, st = dedup_records(recs, st, dedup)
+    rows = [r["row"] for r in recs]
     rows.sort(key=lambda r: r[0])
     return rows, st
+
+
+def dedup_records(recs, st, how="common"):
+    """같은 운동이 겹쳐 기록된 것을 공통 함수(연구 16번 규칙)로 하나로 센다. how: 'common'(위치 있으면 위치까지) | 'time_only'(시각만) | 'none'."""
+    if how == "none" or len(recs) < 2:
+        return recs, st
+    items = recs if how == "common" else [dict(r, lat=None, lon=None) for r in recs]
+    kept, groups, n_time_only = pc.dedup(items)
+    keep_ids = {k["id"] for k in kept}
+    st["시간이 겹쳐 하나로 처리한 기록 묶음"] = len(groups)
+    st["그 묶음에 든 기록"] = sum(len(g) for g in groups)
+    st["위치 없이 시각만으로 판정한 쌍"] = n_time_only
+    st["위치(시작 좌표)까지 보고 판정을 마친 기록"] = sum(1 for r in recs if r["lat"] is not None and r["id"] in keep_ids)
+    st["CSV에 쓴 달리기"] = len(keep_ids)
+    return [r for r in recs if r["id"] in keep_ids], st
 
 
 def main(argv=None):
