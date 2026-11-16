@@ -175,7 +175,8 @@ def main(argv=None):
     if a.write:
         doc = OUT.read_text(encoding="utf-8")
         if BEGIN in doc:
-            doc = doc[:doc.index(BEGIN)].rstrip("\n") + "\n\n" + text
+            i, j = doc.index(BEGIN), doc.index(END) + len(END)                 # 사례 D 블록만 바꾼다(뒤에 붙은 다른 절은 보존)
+            doc = doc[:i].rstrip("\n") + "\n\n" + text.rstrip("\n") + doc[j:]
         else:
             doc = doc.rstrip("\n") + "\n\n" + text
         OUT.write_text(doc, encoding="utf-8", newline="\n")
