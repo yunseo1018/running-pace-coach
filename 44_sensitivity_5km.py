@@ -235,7 +235,7 @@ def main():
         rows.append({"민감도": name, "평가": cname, "평가 대상(기준 시점/사용자)": f"{r['n']:,} / {r['U']}명", "B2 사용자 평균 MAE(초)": f"{r['b2']:.3f}",
                      "통계적으로 B2를 넘은 모델 수(3개 중)": r["npass"]})
     for cname in ["cold-start test", "personalized"]:
-        add("주 분석(49c02f8, 참고)", cname, ref_main[cname])
+        add("주 분석(49c02f8, 참고)" if cname != "personalized" else "주 분석(49c02f8; personalized는 모델 선택 자료와 겹친 개발·탐색 결과(442건 중 364건) — 독립 성능 추정치 아님, 우열·범위 신뢰성 결론에 쓰지 않음)", cname, ref_main[cname])
     for name, res in results.items():
         for cname in ["cold-start test", "personalized"]:
             add(name, cname, res[cname])

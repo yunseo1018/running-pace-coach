@@ -187,9 +187,11 @@ def main():
            "- \"모델이 더 나은 사용자 비율\" = 차이 < 0인 사용자 수 / 사용자 수(동률은 더 나은 쪽에 넣지 않고 따로 표시). 평가 대상이 1개뿐인 사용자도 사용자 1명으로 센다.",
            "- 평균 차이의 CI와 사용자별 오차 차이 중앙값 기준 CI가 다르게 나올 수 있다(일부 행은 중앙값 쪽 CI만 0을 벗어난다). 판정은 평균 차이에 따르고, 중앙값은 극단 사용자의 영향을 줄여 보는 보조 확인이다. 행이 많아 우연히 CI가 0을 벗어나는 행이 있을 수 있다(다중 비교 보정 없음).",
            "- 판정 요약(49c02f8 결론 범위): 현재 입력·분할·평가 조건에서 B2의 통계적·실용적 통과 기준을 만족한 모델은 없었다. 아래 보조 행의 판정은 요약에 쓰지 않는다(다중 비교).", ""]
+    PERS_NOTE = '> **표기**: 모델 선택 자료와 겹친 개발·탐색 결과(442건 중 364건) — 독립 성능 추정치 아님, 우열·범위 신뢰성 결론에 쓰지 않음. 근거 `docs/overlap_audit.md`·`docs/interval_by_condition.md` 4절. 수치는 바꾸지 않았다.'
     for name, title in (("cold", "A. cold-start test"), ("pers", "B. personalized")):
         U, n, main_rows, extra_rows, emlp_rows, base_rows, b2m = analyze(pred[name], final[name])
         out += [f"## {title} (평가 기준 시점 {n}개, 사용자 {U}명, B2 사용자 평균 MAE {b2m:.3f})", "",
+                *(([PERS_NOTE, ""]) if name == "pers" else []),
                 "### 주 결론 3개: 기본 입력(11) Ridge·GBM·MLP", "", md_table(main_rows), "",
                 "### 보조: 추가 입력 비교 (평균 페이스(12)·성별(14) 포함)", "", md_table(extra_rows), "",
                 "### 탐색적: E-MLP (주 결론에 쓰지 않음)", "", md_table(emlp_rows), "",

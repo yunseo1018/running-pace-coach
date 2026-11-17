@@ -37,7 +37,7 @@ DIST_TYPE = "HKQuantityTypeIdentifierDistanceWalkingRunning"
 HR_TYPE = "HKQuantityTypeIdentifierHeartRate"
 KM_LO, KM_HI = 5.0, 5.5
 STOP_KMH = 1.0
-COLUMNS = ["start_time", "end_time", "distance_km", "duration_sec", "avg_hr", "t5_sec", "stop_sec", "source", "distance_src", "distance_km_health", "has_loc"]
+COLUMNS = ["start_time", "end_time", "distance_km", "duration_sec", "avg_hr", "t5_sec", "stop_sec", "source", "distance_src", "distance_km_health", "has_loc", "dist_diff_pct", "dist_flag"]
 _RESEARCH = None
 
 
@@ -201,6 +201,7 @@ def build_rows(zip_path, end_basis="gpx", dist_src="gpx", dedup="common"):
           "5km 판정이 바뀐 기록: 후보가 됨(건강 앱 거리 기준 아님 → GPX 거리 기준 5.0~5.5km)": 0, "5km 판정이 바뀐 기록: 후보에서 빠짐(건강 앱 거리 기준 5.0~5.5km → GPX 거리 기준 아님)": 0,
           "종료 시각·경과 시간을 GPX 점 시각으로 정한 기록": 0, "종료 시각을 시작+duration 속성으로 정한 기록(경로 없음)": 0, "duration 속성이 없어 종료−시작을 쓴 기록": 0,
           "기존 방식(종료−시작)과 경과 시간이 60초 넘게 다른 기록": 0,
+          "거리 차이 표시(dist_flag=1: 5km 적격 판정이 건강 앱 거리와 GPS 거리에서 다름)": 0,
           "시간이 겹쳐 하나로 처리한 기록 묶음": 0, "그 묶음에 든 기록": 0, "위치 없이 시각만으로 판정한 쌍": 0, "위치(시작 좌표)까지 보고 판정을 마친 기록": 0}
     rows, recs = [], []
     with zipfile.ZipFile(zip_path) as zf:
@@ -236,9 +237,11 @@ def build_rows(zip_path, end_basis="gpx", dist_src="gpx", dedup="common"):
                 stop = t5 = None
                 loc = None
                 n_pts = 0
+                gps_km = None
                 if pts:
                     ts, lat, lon = pts
                     cum, _skipped = mod.feas.cum_with_skip(parse, lat, lon, ts)
+                    gps_km = float(cum[-1])                                            # 건강 앱 거리와의 차이 표시용(예측·제외에 쓰지 않음)
                     loc, n_pts = (lat[0], lon[0]), len(ts)                             # 시작 좌표·점 개수는 중복 판정에만 쓰고 저장하지 않는다
                     stop = stop_seconds(parse, ts, lat, lon)
                     if dist_src == "gpx" or health_km is None:
@@ -292,16 +295,22 @@ def build_rows(zip_path, end_basis="gpx", dist_src="gpx", dedup="common"):
                     st["t5 비움: 거리가 5.0~5.5km 아님"] += 1
                 if pts:
                     del pts, ts, lat, lon
+                # 거리 차이 표시(docs/followup_1117_spec.md C): 차이 % = (GPS 재계산 − 건강 앱) ÷ 건강 앱, flag = 5km 적격 판정이 두 거리에서 다름(임계값 없음)
+                if gps_km is not None and health_km:
+                    diff_pct, flag = round((gps_km - health_km) / health_km * 100.0, 1), int((KM_LO <= gps_km <= KM_HI) != health_cand)
+                else:
+                    diff_pct, flag = "", ""
                 src = "애플워치" if ("Watch" in w["src"] or "워치" in w["src"]) else "기타"
                 row = [start_wall.strftime("%Y-%m-%dT%H:%M:%S"), end_wall.strftime("%Y-%m-%dT%H:%M:%S"), dist, dur,
                        "" if w["hr"] is None else round(w["hr"], 1), "" if t5 is None else round(t5, 3), "" if stop is None else round(stop, 1), src,
-                       src_d, "" if health_km is None else round(health_km, 3), 1 if loc else 0]
+                       src_d, "" if health_km is None else round(health_km, 3), 1 if loc else 0, diff_pct, flag]
                 recs.append({"id": len(recs), "start": (start_wall - datetime(1970, 1, 1)).total_seconds(), "duration": dur,
                              "lat": loc[0] if loc else None, "lon": loc[1] if loc else None, "n_points": n_pts, "row": row})
                 st["CSV에 쓴 달리기"] += 1
     recs, st = dedup_records(recs, st, dedup)
     rows = [r["row"] for r in recs]
     rows.sort(key=lambda r: r[0])
+    st["거리 차이 표시(dist_flag=1: 5km 적격 판정이 건강 앱 거리와 GPS 거리에서 다름)"] = sum(1 for r in rows if r[-1] == 1)
     return rows, st
 
 

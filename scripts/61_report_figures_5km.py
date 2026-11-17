@@ -80,6 +80,10 @@ def read_fig5():
     return out
 
 
+PERS_LABEL = "모델 선택 자료와 겹친 개발·탐색 결과(442건 중 364건) — 독립 성능 추정치 아님, 우열·범위 신뢰성 결론에 쓰지 않음"      # docs/followup_1117_spec.md B
+GRAY = "#777777"
+
+
 def fig5():
     data = read_fig5()
     fig, axes = plt.subplots(1, 2, figsize=(11.5, 5.0), sharey=True)
@@ -88,8 +92,8 @@ def fig5():
     pad = 0.12 * (hi_all - lo_all)
     for ax, (key, rows) in zip(axes, data.items()):
         for i, (name, mean, lo, hi, verdict, users) in enumerate(rows):
-            excl = lo > 0 or hi < 0
-            col = RED if excl else BLUE
+            excl = (lo > 0 or hi < 0) and key != "personalized"                 # personalized는 우열 결론에 쓰지 않으므로 색으로 구분하지 않는다
+            col = RED if excl else (GRAY if key == "personalized" else BLUE)
             ax.errorbar(i, mean, yerr=[[mean - lo], [hi - mean]], fmt="o", color=col, ecolor=col, elinewidth=2.2, capsize=7, markersize=9)
             ax.text(i + 0.12, mean, f"{mean:+.1f}\n[{lo:+.1f}, {hi:+.1f}]", va="center", fontsize=9, color=col)
         ax.axhline(0, color="black", lw=1.2)
@@ -97,11 +101,14 @@ def fig5():
         ax.set_xticklabels([r[0] for r in rows])
         ax.set_xlim(-0.6, len(rows) - 0.1)
         ax.set_ylim(lo_all - pad, hi_all + pad)
-        ax.set_title(f"{key} (사용자 {rows[0][5]}명)", fontsize=12)
+        if key == "personalized":
+            ax.set_title(f"{key} (사용자 {rows[0][5]}명)\n" + PERS_LABEL[:34] + "\n" + PERS_LABEL[34:], fontsize=9.5, color="#444444")
+        else:
+            ax.set_title(f"{key} (사용자 {rows[0][5]}명)", fontsize=12)
         ax.grid(axis="y", alpha=0.25)
     axes[0].set_ylabel("사용자별 (모델 MAE - B2 MAE)의 평균 (초)", fontsize=10.5)
     fig.suptitle("모델 - B2: 평균 기준(주 지표) 차이와 사용자 단위 bootstrap 95% CI", fontsize=13)
-    fig.text(0.5, 0.012, "차이가 음수 = 모델이 B2보다 낮음, 0 기준선 = B2와 같음. CI가 0을 포함하면 우열 확정 불가(동등성 입증 아님); 빨강 = CI 하한 > 0(B2보다 나쁨).\n주 결론 3개(기본 입력) 기준. 출처 baseline_comparison_table.md(49c02f8 값과 일치).",
+    fig.text(0.5, 0.012, "차이가 음수 = 모델이 B2보다 낮음, 0 기준선 = B2와 같음. CI가 0을 포함하면 우열 확정 불가(동등성 입증 아님); 빨강 = CI 하한 > 0(cold-start만 표시; personalized는 회색, 우열 결론에 쓰지 않음).\n주 결론 3개(기본 입력) 기준. 출처 baseline_comparison_table.md(49c02f8 값과 일치).",
              ha="center", fontsize=8.5, color="#444444")
     fig.tight_layout(rect=(0, 0.07, 1, 0.95))
     fig.savefig(OUT / "fig5_baseline_diff.png", dpi=150, metadata=META)

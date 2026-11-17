@@ -166,7 +166,8 @@ def load_sessions(path, now=None):
         if en < st:
             bad_order.append(line)
             continue
-        sessions.append({"start": st, "end": en, "km": km, "t5": t5, "stop": stop, "has_loc": (r.get("has_loc") or "").strip() == "1"})
+        sessions.append({"start": st, "end": en, "km": km, "t5": t5, "stop": stop, "has_loc": (r.get("has_loc") or "").strip() == "1",
+                         "dist_flag": (r.get("dist_flag") or "").strip() == "1"})              # 거리 차이 표시용 선택 열(예측·제외에 쓰지 않음)
     if bad_time:
         raise InputProblem("%s의 start_time 또는 end_time 형식을 읽을 수 없습니다." % _line_list(bad_time),
                            "ISO 일시(예: 2025-03-03T07:00:00) 또는 에포크 초(숫자)로 고치세요. 엑셀이 바꾼 날짜 형식(예: 3/3/2025 7:00)은 텍스트로 다시 저장해야 합니다.")
@@ -798,7 +799,7 @@ def classify_entries(entries, sessions, now):
     """저장된 줄마다 상태를 정한다. 반환 [dict(상태, 위치, 정답 세션 시작, 공유, 5km인데 t5 없음)]. 예측은 다시 계산하지 않는다."""
     rows = []
     for e in entries:
-        r = {"kind": e["kind"], "asof_epoch": float(e["asof_epoch"]), "state": None, "pos": None, "actual_start": None, "shared": False, "n_no_t5": 0}
+        r = {"kind": e["kind"], "asof_epoch": float(e["asof_epoch"]), "state": None, "pos": None, "actual_start": None, "shared": False, "n_no_t5": 0, "dist_flag": False}
         if e["status"] != LOG_STATUS_OK:
             r["state"] = RES_SHORT
         else:
@@ -806,7 +807,7 @@ def classify_entries(entries, sessions, now):
             if fb["actual"] is not None:
                 act_s = int(round(fb["actual"]["t5"]))
                 lo, hi = int(e["range_lo_sec"]), int(e["range_hi_sec"])
-                r.update(state=RES_OBS, pos=("fast" if act_s < lo else ("slow" if act_s > hi else "in")), actual_start=fb["actual"]["start"])
+                r.update(state=RES_OBS, pos=("fast" if act_s < lo else ("slow" if act_s > hi else "in")), actual_start=fb["actual"]["start"], dist_flag=bool(fb["actual"].get("dist_flag")))
             elif not fb["elapsed"]:
                 r["state"] = RES_WAIT
             else:
@@ -855,6 +856,9 @@ def format_resolve(entries, rows, data_sha, detail=False, n_superseded=0):
     n_shared = sum(1 for r in rows if r["shared"])
     if n_shared:
         out.append("같은 미래 세션을 정답으로 공유한 예측: %d개(독립 결과 수는 서로 다른 정답 세션의 수)" % n_shared)
+    n_flag = sum(1 for r in rows if r["dist_flag"])
+    if n_flag:
+        out.append("[거리 차이 표시] 연결된 정답 기록이 거리 차이 표시 대상(5km 적격 판정이 건강 앱 거리와 GPS 거리에서 다름)인 예측: %d개(결과에는 그대로 포함, 제외하지 않음)" % n_flag)
     n_no_t5 = sum(1 for r in rows if r["n_no_t5"])
     if n_no_t5:
         out.append("결과 미관측 중 5.0~5.5km 기록은 있으나 t5_sec가 없는 예측: %d개" % n_no_t5)
@@ -890,7 +894,7 @@ def format_resolve(entries, rows, data_sha, detail=False, n_superseded=0):
         out.append("번호 | 종류 | asof 날짜 | 상태 | 공유")
         for i, r in enumerate(rows, start=1):
             st = r["state"] if r["pos"] is None else "%s(%s)" % (r["state"], FB_POS[r["pos"]])
-            out.append("%d | %s | %s | %s | %s" % (i, r["kind"], datetime.fromtimestamp(r["asof_epoch"], tz=timezone.utc).strftime("%Y-%m-%d"), st, "공유" if r["shared"] else "-"))
+            out.append("%d | %s | %s | %s | %s" % (i, r["kind"], datetime.fromtimestamp(r["asof_epoch"], tz=timezone.utc).strftime("%Y-%m-%d"), st, "공유" if r["shared"] else "-") + (" [거리 차이 표시]" if r["dist_flag"] else ""))
     return "\n".join(out)
 
 

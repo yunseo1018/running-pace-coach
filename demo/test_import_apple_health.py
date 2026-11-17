@@ -219,6 +219,22 @@ def test_main_xml_is_found_even_when_korean_file_name_is_garbled():
         assert code == 0 and len(_read(out)) == 1
 
 
+def test_dist_diff_pct_and_dist_flag_columns_are_display_only():
+    """docs/followup_1117_spec.md C-3: 차이 % = (GPS − 건강 앱) ÷ 건강 앱, flag = 5km 적격 판정(5.0~5.5km)이 두 거리에서 다름(임계값 없음). 경로 없으면 빈 값. 예측·제외에 쓰지 않는다."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _code, text, out = _run(tmp, sample_zip(tmp))
+        rows = {r["start_time"]: r for r in _read(out)}
+        a, n, d, f = rows["2025-10-12T07:00:00"], rows["2025-10-13T07:00:00"], rows["2025-10-15T07:00:00"], rows["2025-10-18T07:00:00"]
+        assert (n["dist_diff_pct"], n["dist_flag"]) == ("", "")                                   # 경로 없음: 계산하지 않음
+        assert a["dist_flag"] == "0" and f["dist_flag"] == "1" and d["dist_flag"] == "1"          # 건강 앱 5.2/GPS 5.1은 둘 다 적격, 4.8→5.1과 5.3→2.9는 판정이 다름
+        gps, health = float(f["distance_km"]), float(f["distance_km_health"])
+        assert abs(float(f["dist_diff_pct"]) - round((gps - health) / health * 100, 1)) < 0.11 and float(f["dist_diff_pct"]) > 0 > float(d["dist_diff_pct"])
+        assert sum(1 for r in rows.values() if r["dist_flag"] == "1") == 2 and "거리 차이 표시(dist_flag=1: 5km 적격 판정이 건강 앱 거리와 GPS 거리에서 다름): 2" in text
+        assert "dist_diff_pct" in Path(out).read_text(encoding="utf-8").splitlines()[1]
+        sessions, _ = cd.load_sessions(out, now=2_000_000_000)                                   # 새 열이 있어도 읽힌다(표시용)
+        assert sum(1 for s_ in sessions if s_["dist_flag"]) == 2
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for n, f in tests:

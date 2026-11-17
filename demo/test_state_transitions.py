@@ -246,6 +246,24 @@ def test_import_archives_raw_zip_without_overwrite_and_marks_csv():
         assert not (ia.REPO / "raw_should_not_exist").exists()
 
 
+# ---- 11. 정답 기록이 거리 차이 표시 대상이면 [거리 차이 표시]를 붙이되 결과에는 그대로 포함한다(C-6)
+def test_resolve_marks_distance_diff_flag_without_excluding_result():
+    with tempfile.TemporaryDirectory() as tmp:
+        logp = str(Path(tmp) / "p.jsonl")
+        _log(tmp, logp)
+        # 정답 후보(2일째 5.2km, t5 있음)에 dist_flag=1을 붙인 CSV: 결과는 그대로 관측·범위 안으로 센다
+        data = tc._csv(tmp, [tc._after(2, 5.2, 1500.0)], "d.csv")
+        lines = Path(data).read_text(encoding="utf-8").splitlines()
+        Path(data).write_text(chr(10).join([lines[0] + ",dist_flag"] + [l + ",1" for l in lines[1:]]) + chr(10), encoding="utf-8")
+        rows, text = cd.resolve(logp, data, now=ASOF + 30 * DAY, detail=True)
+        assert rows[0]["state"] == "결과 관측" and rows[0]["pos"] == "in" and rows[0]["dist_flag"] is True
+        assert "[거리 차이 표시] 연결된 정답 기록이 거리 차이 표시 대상" in text and "예측: 1개(결과에는 그대로 포함, 제외하지 않음)" in text
+        assert "결과 관측: 1 (명목 범위 안 1" in text and "관측 사례 기준 포함률: 1/1" in text and text.count(" [거리 차이 표시]") == 1
+        plain = tc._csv(tmp, [tc._after(2, 5.2, 1500.0)], "p.csv")                           # 열이 없는 CSV는 표시 없음
+        rows2, text2 = cd.resolve(logp, plain, now=ASOF + 30 * DAY, detail=True)
+        assert rows2[0]["dist_flag"] is False and "[거리 차이 표시]" not in text2
+
+
 def main():
     fs = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for n, f in fs:
