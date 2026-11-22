@@ -64,7 +64,7 @@ def build(csv_path, log_path):
         as_actual = sum(1 for a in asofs if base[a][4] == s["start"])
         out.append("| %d | %.3f | %.3f | %+.1f%% | %s | %s | %s | %d | %d |" % (i, h, g, float(r["dist_diff_pct"]), "예" if KM_LO <= h <= KM_HI else "아니오", "예" if KM_LO <= g <= KM_HI else "아니오",
                                                                               "있음" if r["t5_sec"] else "비어 있음", changed, as_actual))
-    out += ["", "빼면 바뀌는 시점은 **영향 확인**이며 제외 규칙이 아니다(표시 기록은 예측·결과에서 빼지 않는다).", ""]
+    out += ["", "빼면 바뀌는 시점은 **영향 확인**이며 제외 규칙이 아니다(표시 기록은 예측·결과에서 빼지 않는다). 21개 시점은 한 사람의 같은 기록에 대한 **한 입력의 민감도이며 독립 21건이 아니다**. 어느 거리가 맞는지는 이 자료로 알 수 없다.", ""]
 
     # 2) 상위 2건
     top = sorted((r for r in rows if r.get("dist_diff_pct")), key=lambda r: -abs(float(r["dist_diff_pct"])))[:2]
