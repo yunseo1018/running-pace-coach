@@ -590,6 +590,59 @@ def test_avg_hr_column_is_optional_and_does_not_change_prediction():
         assert cd.run_full(p_no, str(ASOF), P, now=NOW)[1] == t0 and cd.run_full(p_blank, str(ASOF), P, now=NOW)[1] == t0
 
 
+# ---------------------------------------------------------------- 12/4 수정: 입력 부족 안내문 숫자 검사 (docs/followup_1204_spec.md)
+def test_short_runs_only_with_valid_5km_passes_number_check():
+    # 달리기 횟수만 부족(2회), 유효 5km는 충족 -> 수정 전에는 고정 문구 "5km 기록 1회 이상"의 1 때문에 ValueError
+    sess = [S(1, 5.2, 1500), S(5)]
+    r = cd.assess(sess, ASOF, P)
+    assert not r["eligible"] and r["n_runs"] == 2 and len(r["shortfalls"]) == 1 and "2회 부족" in r["shortfalls"][0]
+    text = cd.format_report(r)
+    assert "5km 기록 1회 이상" in text and cd.check_numbers(text, r)
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:                                    # 실행 경로(run)도 오류 없이 입력 부족 안내를 낸다
+        rows = [(s["start"], s["end"], s["km"], s["t5"]) for s in sess]
+        out = cd.run(_csv(tmp, rows), str(ASOF), P, now=NOW)[1]
+        assert "[입력 부족]" in out and "2회 부족" in out
+
+
+def test_short_text_numbers_come_from_rule_constants_and_template_has_no_one():
+    assert "1" not in cd.TEMPLATE_INTS                                           # "1"을 통째로 허용하지 않는다
+    assert {str(cd.MIN_RUNS), str(cd.MIN_VALID_5KM), str(cd.WIN_DAYS)} <= cd.RULE_INTS and cd.MIN_VALID_5KM == 1
+    r = cd.assess([S(1, 5.2, 1500), S(5)], ASOF, P)
+    bad = cd.format_report(r).replace("1회 이상", "7회 이상 3회 이상 9")           # 규칙 상수에 없는 숫자(9)는 여전히 잡힌다
+    try:
+        cd.check_numbers(bad, r)
+        raise AssertionError("규칙 밖 숫자를 못 잡음")
+    except ValueError:
+        pass
+    # 달리기도 5km도 부족한 경우와 5km만 부족한 경우도 계속 통과
+    for sess in ([S(1), S(5)], [S(1), S(5), S(9), S(13)]):
+        rr = cd.assess(sess, ASOF, P)
+        assert not rr["eligible"] and cd.check_numbers(cd.format_report(rr), rr)
+
+
+CONCLUSION = "이번 cold-start 평가에서 복잡한 모델의 B2 대비 개선을 확인하지 못해 평균 회귀 규칙(B2)을 사용합니다."
+OLD_CONCLUSION = "현재 자료로는 지난 4주의 거리·횟수 정보가 이 예측을 더 좋게 만든다는 뚜렷한 증거를 확인하지 못해"
+
+
+def test_conclusion_sentence_unified_and_no_forbidden_expressions():
+    assert cd.CONCLUSION_LINE == CONCLUSION
+    sess = [S(1), S(5), S(9), S(20, 5.2, 1400), S(2, 5.1, 1500)]
+    r = cd.assess(sess, ASOF, P)
+    text = cd.format_report(r)
+    assert CONCLUSION in text and OLD_CONCLUSION not in text and cd.check_numbers(text, r)
+    line = [l for l in text.split("\n") if CONCLUSION in l][0]
+    for w in ["훈련", "처방", "권장", "추천", "때문", "원인", "향상", "나빠", "나았", "동등", "무효", "입증", "효과 없음", "영향 없음", "더 좋", "더 나"]:
+        assert w not in line, w
+    assert "근거: 최종 평가 결과(docs/final_results_5km.md)" in line
+    bad = text.replace(CONCLUSION, CONCLUSION.replace("못해", "못해 ").replace("(B2)", "(B2) 3"))     # 문구가 바뀌면 점검에서 잡힌다
+    try:
+        cd.check_numbers(bad, r)
+        raise AssertionError("결론 문구 변경을 못 잡음")
+    except ValueError:
+        pass
+
+
 # ---------------------------------------------------------------- 뛴 다음의 피드백 (docs/demo_feedback_spec.md)
 # 기본 기록(_rows_ok): 직전 5km 1500초(과거 5km 1개 -> m = 직전) -> 예측 1485초(24:45), 명목 범위 1285 ~ 1765초.
 FB_FORBIDDEN = ["훈련", "휴식", "쉬", "권장", "추천", "하세요", "해야", "늘리", "줄이", "늘었", "줄었", "향상", "좋아졌", "나빠졌", "나아졌", "퇴보", "저하",

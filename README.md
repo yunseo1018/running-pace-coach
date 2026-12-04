@@ -35,7 +35,7 @@
 ```bash
 python demo/coach_demo.py demo/examples/ex2_slower_last.csv --asof 2025-03-03T00:00:00
 python demo/coach_demo.py demo/examples/ex1_steady.csv --asof 2025-03-03T00:00:00 --goal 24:00   # 목표 비교(예측 범위와 목표를 비교)
-python demo/test_coach_demo.py          # 단위 테스트(pytest 없이 실행 가능, 78개)
+python demo/test_coach_demo.py          # 단위 테스트(pytest 없이 실행 가능, 81개)
 python demo/test_import_apple_health.py # 애플 건강 가져오기 테스트(합성 XML·GPX, numpy/pandas 필요, 11개)
 python demo/test_preprocess_parity.py    # 연구·시연 전처리 일치 회귀 테스트(합성 Apple 내보내기, 중복 판정·5km 경계; 연구 자료가 있으면 연구 결과 보존 점검, 사양 docs/preprocess_parity_spec.md)
 python demo/test_model_preds_log.py    # 모델 예측 동시 저장(scripts/71) 테스트(합성 CSV·가상 시각, 입력 부족·결과 미관측·결과 관측·B2 줄 연결·추가만·변조 탐지; 사양 docs/followup_1122_spec.md)

@@ -39,8 +39,11 @@ import preprocess_common as pc          # 연구의 중복 판정과 같은 함�
 DAY = 86400
 WIN_DAYS = 28
 MIN_RUNS = 4
+MIN_VALID_5KM = 1        # 자격 규칙: 직전 28일 안 유효한 5km 기록 최소 개수(판정 식 `not valid_win`과 같은 값)
 EXTREME_SEC = 5000.0
 KM_LO, KM_HI = 5.0, 5.5
+RULE_INTS = {str(MIN_RUNS), str(MIN_VALID_5KM), str(WIN_DAYS)}       # 입력 부족 안내문의 고정 문구 숫자(4회 이상·1회 이상·28일)는 자격 규칙 상수에서 온다
+CONCLUSION_LINE = "이번 cold-start 평가에서 복잡한 모델의 B2 대비 개선을 확인하지 못해 평균 회귀 규칙(B2)을 사용합니다."
 GOAL_MIN_SEC, GOAL_MAX_SEC = 600, 5000
 PARAMS_PATH = Path(__file__).resolve().parent / "b2_params.json"
 NOTES_PATH = Path(__file__).resolve().parent / "stratum_notes.json"
@@ -387,7 +390,7 @@ def format_report(res):
             + "직전 기록이 평소와 같았던 경우, 학습 데이터에서 다음 7일 첫 5km 변화의 중앙값은 약 %s초였음(상관, 인과 아님).\n"
             % signed(res["a_term"])
             + trend + "\n"
-            + "현재 자료로는 지난 4주의 거리·횟수 정보가 이 예측을 더 좋게 만든다는 뚜렷한 증거를 확인하지 못해 평균 회귀 규칙만 사용합니다. 근거: 최종 평가 결과(docs/final_results_5km.md)\n"
+            + CONCLUSION_LINE + " 근거: 최종 평가 결과(docs/final_results_5km.md)\n"
             + "이 예측은 원인 분석이 아니며, 주마다 기록이 크게 흔들릴 수 있습니다.")
 
 
@@ -489,9 +492,9 @@ def _abs_text(txt):
 
 def check_numbers(text, res):
     """출력 문구 속 모든 숫자가 계산값(또는 템플릿 고정 숫자)과 일치하는지 검사한다. 불일치 시 ValueError."""
-    tokens = _TOKEN.findall(text)
+    tokens = _TOKEN.findall(text.replace(CONCLUSION_LINE, ""))        # 고정 결론 문구(B2의 2)는 아래 expect에서 문구 전체로 확인한다
     if not res["eligible"]:
-        allowed = set(res["ints"]) | TEMPLATE_INTS | TEMPLATE_DECS
+        allowed = set(res["ints"]) | TEMPLATE_INTS | RULE_INTS | TEMPLATE_DECS
         for t in tokens:
             if t not in allowed:
                 raise ValueError("계산값과 맞지 않는 숫자: " + t)
@@ -516,7 +519,7 @@ def check_numbers(text, res):
             continue
         if ("." in t and t not in dec) or ("." not in t and t not in ints):
             raise ValueError("계산값과 맞지 않는 숫자: " + t)
-    expect = {"포함률": cov_line(res), "cold-start 표시": COLD_NOTE, "예상 변화": "예상 변화 약 %s초" % signed(res["tot_int"]),
+    expect = {"포함률": cov_line(res), "cold-start 표시": COLD_NOTE, "결론 문구": CONCLUSION_LINE, "예상 변화": "예상 변화 약 %s초" % signed(res["tot_int"]),
               "a 항": "기본 변화량 a(%s초)" % signed1(res["a_term"]), "보정 항": "b×(직전 − 평소)(%s초)" % signed1(res["b_term"]),
               "a 설명": "중앙값은 약 %s초였음" % signed(res["a_term"])}
     for k, frag in expect.items():

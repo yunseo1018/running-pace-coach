@@ -151,8 +151,20 @@ def test_resolve_uses_find_actual_and_four_states():
         assert "자격 미달: 테스트" in text
 
 
+# ---- 12/4 수정(docs/followup_1204_spec.md): 달리기 횟수만 부족(유효 5km는 충족)해도 71번은 B2 표시 검사(check_numbers) 경로를 타지 않고 오류 없이 입력 부족 줄을 만든다
+def test_runs_only_short_with_valid_5km_makes_short_line_without_display_check():
+    assert "check_numbers" not in Path(p71.__file__).read_text(encoding="utf-8")        # 71번은 표시 검사를 부르지 않는다(load_sessions·assess만 사용)
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = [(ASOF - 3 * DAY - 1800, ASOF - 3 * DAY, 5.2, 1500.0), (ASOF - 5 * DAY - 1800, ASOF - 5 * DAY, 3.5, None)]       # 달리기 2회, 유효 5km 1개
+        entry, text, code = run(csv_path(tmp, rows, "two.csv"))
+        assert code == 0
+        for m in p71.MODELS:
+            v = entry["models"][m]
+            assert v["status"] == "입력 부족" and v["pred_sec"] is None and v["reason"].startswith("자격 미달") and "2회 부족" in v["reason"], v
+
+
 def main():
-    fs = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    fs =[(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     for n, f in fs:
         f()
         print("ok", n)
