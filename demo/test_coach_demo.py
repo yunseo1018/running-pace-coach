@@ -356,7 +356,7 @@ def test_goal_three_outcomes_and_boundaries():
     cases = [(lo - 1, "명목 범위보다 빠름"), (lo, "명목 범위 안"), (pred, "명목 범위 안"), (hi, "명목 범위 안"), (hi + 1, "명목 범위보다 느림")]
     for goal, label in cases:
         text, info = cd.format_goal(r, goal, P)
-        assert ("(목표 %s): %s" % (cd.mmss(goal), label)) in text, (goal, label)
+        assert ("(목표 %s): %s" % (cd.with_pace(goal), label)) in text, (goal, label)
         assert cd.check_goal_numbers(text, info)
 
 
@@ -404,7 +404,7 @@ def test_run_without_goal_is_unchanged_and_with_goal_only_appends():
         _r1, none_goal = cd.run_full(path, str(ASOF), P, goal=None, now=NOW)
         assert plain == none_goal and "목표 비교" not in plain
         _r2, with_goal = cd.run_full(path, str(ASOF), P, goal="24:00", now=NOW)
-        assert with_goal.startswith(plain + "\n") and "목표 비교(목표 24:00)" in with_goal
+        assert with_goal.startswith(plain + "\n") and "목표 비교(목표 24:00(km당 4:48))" in with_goal
 
 
 def test_goal_with_ineligible_input_and_goal_errors_do_not_crash():
@@ -574,7 +574,7 @@ def test_notes_come_after_prediction_before_goal_and_goal_block_unchanged():
         _r, plain = cd.run_full(path, str(ASOF), P, now=NOW)
         _r, goal = cd.run_full(path, str(ASOF), P, goal="24:00", now=NOW)
         assert plain.index("이 예측은 원인 분석이 아니며") < plain.index("※ 이 조건") and plain.endswith(cd.WIDTH_LINE)
-        assert goal.startswith(plain + "\n") and "목표 비교(목표 24:00)" in goal and goal.index("※ 이 조건") < goal.index("목표 비교(")
+        assert goal.startswith(plain + "\n") and "목표 비교(목표 24:00(km당 4:48))" in goal and goal.index("※ 이 조건") < goal.index("목표 비교(")
 
 
 def test_avg_hr_column_is_optional_and_does_not_change_prediction():
@@ -643,6 +643,52 @@ def test_conclusion_sentence_unified_and_no_forbidden_expressions():
         pass
 
 
+# ---------------------------------------------------------------- km당 페이스 표시 (표시만 변경, 예측·로그 형식 불변)
+def test_pace_per_km_values_and_display():
+    assert cd.pace_mmss(1481) == "4:56" and cd.pace_mmss(1759) == "5:52"          # 1481/5 = 296.2, 1759/5 = 351.8
+    assert cd.pace_mmss(1482.5) == "4:57" and cd.pace_mmss(1500) == "5:00" and cd.pace_mmss(1499.9) == "5:00"     # 0.5는 올림
+    assert cd.with_pace(1481) == "24:41(km당 4:56)" and cd.with_pace(1759) == "29:19(km당 5:52)"
+
+
+def test_pace_in_report_goal_feedback_summary_and_checked():
+    sess = [S(1), S(5), S(9), S(20, 5.2, 1400), S(2, 5.1, 1481)]
+    r = cd.assess(sess, ASOF, P)
+    text = cd.format_report(r)
+    for k in ("pred", "lo", "hi", "m", "ref"):
+        assert cd.with_pace(r[k]) in text
+    assert cd.check_numbers(text, r)
+    bad = text.replace("(km당 %s)" % cd.pace_mmss(r["ref"]), "(km당 %s)" % "9:59", 1)        # 페이스 숫자가 계산값과 다르면 검사가 실패한다
+    try:
+        cd.check_numbers(bad, r)
+        raise AssertionError("틀린 페이스를 못 잡음")
+    except ValueError:
+        pass
+    g_text, info = cd.format_goal(r, 1500, P)
+    assert "목표 25:00(km당 5:00)" in g_text and cd.check_goal_numbers(g_text, info)
+    try:
+        cd.check_goal_numbers(g_text.replace("(km당 5:00)", "(km당 5:01)"), info)
+        raise AssertionError("틀린 목표 페이스를 못 잡음")
+    except ValueError:
+        pass
+    fb = {"actual": {"start": ASOF + 2 * cd.DAY, "t5": 1759.0}, "skipped": 0, "n_cands": 1, "elapsed": True}
+    f_text, f_info = cd.format_feedback(r, fb, cd.load_quantiles())
+    assert "5km 시간 29:19(km당 5:52)" in f_text and cd.check_feedback_numbers(f_text, f_info)
+    try:
+        cd.check_feedback_numbers(f_text.replace("(km당 5:52)", "(km당 5:53)"), f_info)
+        raise AssertionError("틀린 피드백 페이스를 못 잡음")
+    except ValueError:
+        pass
+    assert any("(km당 5:52)" in l for l in f_info["summary"])
+
+
+def test_pace_does_not_change_prediction_or_log_entry():
+    sess = [S(1), S(5), S(9), S(20, 5.2, 1400), S(2, 5.1, 1481)]
+    r1 = cd.assess(sess, ASOF, P)
+    e = cd.build_log_entry(__file__, "x", ASOF, r1, [], [], sess, NOW, commit=("c", False))
+    assert "km" not in " ".join(k for k in e if "pace" in k) and not any("pace" in k or "페이스" in k for k in e)
+    assert e["pred_sec"] == int(round(r1["pred"]))
+
+
 # ---------------------------------------------------------------- 뛴 다음의 피드백 (docs/demo_feedback_spec.md)
 # 기본 기록(_rows_ok): 직전 5km 1500초(과거 5km 1개 -> m = 직전) -> 예측 1485초(24:45), 명목 범위 1285 ~ 1765초.
 FB_FORBIDDEN = ["훈련", "휴식", "쉬", "권장", "추천", "하세요", "해야", "늘리", "줄이", "늘었", "줄었", "향상", "좋아졌", "나빠졌", "나아졌", "퇴보", "저하",
@@ -665,7 +711,7 @@ def test_feedback_inside_range_slower_than_prediction():
     with tempfile.TemporaryDirectory() as tmp:
         res, _t, blk = _fb(tmp, [_after(2, 5.2, 1500.0)])
         assert "차이(실제 − 예측): +15초 (음수 = 예측보다 빠름)" in blk and "명목 범위 대비 위치: 범위 안" in blk
-        assert "예측: 24:45 / 명목 80% 범위 21:25 ~ 29:25" in blk and "실제 기록: 1970-04-13 5km 시간 25:00" in blk
+        assert "예측: 24:45(km당 4:57) / 명목 80% 범위 21:25(km당 4:17) ~ 29:25(km당 5:53)" in blk and "실제 기록: 1970-04-13 5km 시간 25:00(km당 5:00)" in blk
         assert "학습 자료에서 예측보다 15초 이상 느렸던 경우: " in blk and "(train 폴드 밖 B2 잔차 기준)" in blk
         assert res["feedback"]["pos"] == "in" and res["feedback"]["d"] == 15
 

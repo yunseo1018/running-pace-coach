@@ -326,6 +326,17 @@ def mmss(sec):
     return "%s%02d:%02d" % (sign, t // 60, t % 60)
 
 
+def pace_mmss(sec_5km):
+    """5km 기록(초)의 km당 페이스 m:ss. 페이스 = 5km 초 ÷ 5, 초 단위 반올림(0.5는 올림). 표시용이며 예측·로그 값에는 쓰지 않는다. 예: 1481 -> 4:56, 1759 -> 5:52."""
+    p = int(math.floor(sec_5km / 5.0 + 0.5))
+    return "%d:%02d" % (p // 60, p % 60)
+
+
+def with_pace(sec_5km):
+    """5km 기록 표기 뒤에 km당 페이스를 붙인다. 예: 24:41(km당 4:56)."""
+    return "%s(km당 %s)" % (mmss(sec_5km), pace_mmss(sec_5km))
+
+
 def signed(sec):
     """부호 있는 정수 초 표기(반올림). 예: -15, +113."""
     t = int(round(sec))
@@ -380,11 +391,11 @@ def format_report(res):
     if not res["eligible"]:
         return "[입력 부족] 예측할 수 없습니다. 부족한 조건:\n" + "\n".join("- " + s for s in res["shortfalls"]) + "\n해결: " + res["fix"]
     trend = trend_text(res)
-    return ("다음 7일 안 5km 예상 기록: %s / 명목 80%% 범위 %s ~ %s\n" % (mmss(res["pred"]), mmss(res["lo"]), mmss(res["hi"]))
+    return ("다음 7일 안 5km 예상 기록: %s / 명목 80%% 범위 %s ~ %s\n" % (with_pace(res["pred"]), with_pace(res["lo"]), with_pace(res["hi"]))
             + "다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측입니다(명목 80% 범위)\n"
             + cov_line(res) + ", 개인에게 80%를 보장하지 않음\n"
             + COLD_NOTE + "\n"
-            + "평소 기록(과거 중앙값): %s, 직전 기록: %s\n" % (mmss(res["m"]), mmss(res["ref"]))
+            + "평소 기록(과거 중앙값): %s, 직전 기록: %s\n" % (with_pace(res["m"]), with_pace(res["ref"]))
             + "예상 변화 약 %s초 = 기본 변화량 a(%s초) + 평소 대비 보정 b×(직전 − 평소)(%s초)\n"
             % (signed(res["tot_int"]), signed1(res["a_term"]), signed1(res["b_term"]))
             + "직전 기록이 평소와 같았던 경우, 학습 데이터에서 다음 7일 첫 5km 변화의 중앙값은 약 %s초였음(상관, 인과 아님).\n"
@@ -416,10 +427,10 @@ def format_goal(res, goal_sec, params):
     s1 = "범위 안·밖은 달성 확률이나 달성 가능 여부를 뜻하지 않으며, 훈련 처방을 제공하지 않습니다."
     s2 = ("현재 범위 폭은 약 %d분(%s초 ~ %s초)으로 넓어, 예측보다 약 %d분 %d초 빠른 목표까지 범위 안으로 표시됩니다."
           % (width_min, signed(q10), signed(q90), fast // 60, fast % 60))
-    text = ("목표 비교(목표 %s): %s\n" % (mmss(goal_sec), label)
+    text = ("목표 비교(목표 %s): %s\n" % (with_pace(goal_sec), label)
             + "예측값과 목표의 차이(예측 − 목표): %s초 (%s)\n" % (signed(diff), dtxt)
             + s1 + "\n" + s2)
-    info = {"goal": mmss(goal_sec), "ints": {str(abs(diff)), str(width_min), str(abs(int(round(q10)))), str(abs(int(round(q90)))), str(fast // 60), str(fast % 60)}, "label": label, "s1": s1, "s2": s2}
+    info = {"goal": mmss(goal_sec), "goal_pace": pace_mmss(goal_sec), "ints": {str(abs(diff)), str(width_min), str(abs(int(round(q10)))), str(abs(int(round(q90)))), str(fast // 60), str(fast % 60)}, "label": label, "s1": s1, "s2": s2}
     return text, info
 
 
@@ -500,7 +511,7 @@ def check_numbers(text, res):
                 raise ValueError("계산값과 맞지 않는 숫자: " + t)
         return True
     ref_s, m_s = int(round(res["ref"])), int(round(res["m"]))
-    needed = [mmss(res[k]) for k in ("pred", "lo", "hi", "m", "ref")]
+    needed = [x for k in ("pred", "lo", "hi", "m", "ref") for x in (mmss(res[k]), pace_mmss(res[k]))]       # 5km 기록 뒤마다 km당 페이스가 따라온다
     found = [t for t in tokens if ":" in t]
     if found != needed:
         raise ValueError("시간 표기가 계산값과 다름: %s != %s" % (found, needed))
@@ -522,6 +533,8 @@ def check_numbers(text, res):
     expect = {"포함률": cov_line(res), "cold-start 표시": COLD_NOTE, "결론 문구": CONCLUSION_LINE, "예상 변화": "예상 변화 약 %s초" % signed(res["tot_int"]),
               "a 항": "기본 변화량 a(%s초)" % signed1(res["a_term"]), "보정 항": "b×(직전 − 평소)(%s초)" % signed1(res["b_term"]),
               "a 설명": "중앙값은 약 %s초였음" % signed(res["a_term"])}
+    for k in ("pred", "lo", "hi", "m", "ref"):
+        expect["페이스 " + k] = with_pace(res[k])
     for k, frag in expect.items():
         if frag not in text:
             raise ValueError("문구에 계산값이 없음: " + k)
@@ -536,7 +549,7 @@ def check_goal_numbers(text, info):
     """목표 비교 블록의 숫자가 계산값과 일치하는지 검사한다. 불일치 시 ValueError."""
     tokens = _TOKEN.findall(text)
     times = [t for t in tokens if ":" in t]
-    if times != [info["goal"]]:
+    if times != [info["goal"], info["goal_pace"]]:
         raise ValueError("목표 시간 표기가 계산값과 다름")
     for t in tokens:
         if ":" not in t and t not in info["ints"]:
@@ -611,18 +624,18 @@ def format_feedback(res, fb, quantiles):
         act_s, pred_s, lo_s, hi_s = int(round(act["t5"])), int(round(res["pred"])), int(round(res["lo"])), int(round(res["hi"]))
         d = act_s - pred_s
         date = datetime.fromtimestamp(act["start"], tz=timezone.utc).strftime("%Y-%m-%d")
-        lines.append("실제 기록: %s 5km 시간 %s" % (date, mmss(act["t5"])))
+        lines.append("실제 기록: %s 5km 시간 %s" % (date, with_pace(act["t5"])))
         if fb["skipped"]:
             lines.append("이보다 먼저 뛴 5.0~5.5km 기록 %d개는 5km 시간(t5_sec)이 없어 건너뛰었습니다" % fb["skipped"])
             info["ints"].add(str(fb["skipped"]))
-        lines.append("예측: %s / 명목 80%% 범위 %s ~ %s" % (mmss(res["pred"]), mmss(res["lo"]), mmss(res["hi"])))
+        lines.append("예측: %s / 명목 80%% 범위 %s ~ %s" % (with_pace(res["pred"]), with_pace(res["lo"]), with_pace(res["hi"])))
         lines.append("차이(실제 − 예측): %s초 (음수 = 예측보다 빠름)" % signed(d))
         pos = "fast" if act_s < lo_s else ("slow" if act_s > hi_s else "in")
         lines.append("명목 범위 대비 위치: " + FB_POS[pos])
-        summ.append("실제 %s 5km %s(예측 %s, 차이 %s초) · 명목 범위 대비: %s" % (date, mmss(act["t5"]), mmss(res["pred"]), signed(d), FB_POS[pos]))
+        summ.append("실제 %s 5km %s(예측 %s, 차이 %s초) · 명목 범위 대비: %s" % (date, with_pace(act["t5"]), with_pace(res["pred"]), signed(d), FB_POS[pos]))
         if fb["skipped"]:
             summ.append("이보다 먼저 뛴 5.0~5.5km 기록 %d개는 t5_sec가 없어 건너뛰었습니다" % fb["skipped"])
-        info["times"] = [mmss(act["t5"]), mmss(res["pred"]), mmss(res["lo"]), mmss(res["hi"])]
+        info["times"] = [x for v in (act["t5"], res["pred"], res["lo"], res["hi"]) for x in (mmss(v), pace_mmss(v))]
         info["dates"] = date.split("-")
         info["ints"].add(str(abs(d)))
         info["d"], info["pos"] = d, pos
@@ -989,7 +1002,7 @@ def summary_lines(res, detail=False):
     P = res["_parts"]
     ok = res["eligible"]
     if ok:
-        L = _block("[결과]", ["다음 7일 안 5km 예상 기록: %s / 명목 80%% 범위 %s ~ %s" % (mmss(res["pred"]), mmss(res["lo"]), mmss(res["hi"])),
+        L = _block("[결과]", ["다음 7일 안 5km 예상 기록: %s / 명목 80%% 범위 %s ~ %s" % (with_pace(res["pred"]), with_pace(res["lo"]), with_pace(res["hi"])),
                              "다음 7일 안 적격 5km 기록이 관측되는 경우에 대한 예측입니다(명목 80% 범위)",
                              cov_line(res) + ", 개인에게 80%를 보장하지 않음", COLD_NOTE])
     else:
@@ -1012,7 +1025,7 @@ def summary_lines(res, detail=False):
     notes += P["input_notices"]
     L += _block("[안내]", notes or ["조건별 안내 없음"])
     if ok:
-        L += _block("[근거]", ["평소 %s, 직전 %s → 예상 변화 약 %s초(기본 변화량 %s초 + 평소 대비 보정 %s초)" % (mmss(res["m"]), mmss(res["ref"]), signed(res["tot_int"]), signed1(res["a_term"]), signed1(res["b_term"]))])
+        L += _block("[근거]", ["평소 %s, 직전 %s → 예상 변화 약 %s초(기본 변화량 %s초 + 평소 대비 보정 %s초)" % (with_pace(res["m"]), with_pace(res["ref"]), signed(res["tot_int"]), signed1(res["a_term"]), signed1(res["b_term"]))])
     else:
         L += _block("[해결]", [FIX_SUMMARY])
     L.append("[주의] " + CAUTION + " " + (DETAIL_TAIL if detail else SUMMARY_TAIL))
@@ -1025,7 +1038,7 @@ def goal_summary_lines(goal_part):
         return [GOAL_SUMMARY_NO]
     text, info = goal_part
     ls = text.split("\n")
-    head = "[목표 비교] 목표 %s: %s" % (info["goal"], info["label"])
+    head = "[목표 비교] 목표 %s(km당 %s): %s" % (info["goal"], info["goal_pace"], info["label"])
     return [head, IND + ls[1], IND + info["s1"]]
 
 
